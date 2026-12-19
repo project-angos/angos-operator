@@ -276,6 +276,17 @@ pub enum Queue {
     Index,
 }
 
+impl Queue {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Queue::Cache => "cache",
+            Queue::Replication => "replication",
+            Queue::Scan => "scan",
+            Queue::Index => "index",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Autoscaling {
@@ -320,6 +331,15 @@ pub enum Engine {
     #[default]
     Grype,
     Trivy,
+}
+
+impl Engine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Engine::Grype => "grype",
+            Engine::Trivy => "trivy",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
