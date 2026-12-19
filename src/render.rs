@@ -12,7 +12,9 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::crd::{ClientAuth, Endpoint, KeyRef, Policy, RegistrySpec, RepositorySpec};
+use crate::crd::{
+    AccessPolicy, ClientAuth, Endpoint, KeyRef, Policy, RegistrySpec, RepositorySpec,
+};
 
 pub const PORT: i32 = 8000;
 pub const SCANNER_PORT: i32 = 8766;
@@ -310,7 +312,12 @@ fn add_rule(owner: &mut Value, rule: &str, create: bool) {
     }
 }
 
-pub fn repository_doc(key: &str, spec: &RepositorySpec) -> Result<Value, String> {
+/// `oidc_provider` is the Registry's kubernetesOidc provider name, if any.
+pub fn repository_doc(
+    key: &str,
+    spec: &RepositorySpec,
+    oidc_provider: Option<&str>,
+) -> Result<Value, String> {
     let mut table = Map::new();
     insert(&mut table, "namespace", spec.upstream_namespace.as_ref());
     insert(&mut table, "immutable_tags", spec.immutable_tags);
@@ -350,11 +357,12 @@ pub fn repository_doc(key: &str, spec: &RepositorySpec) -> Result<Value, String>
         }
         table.insert("downstream".into(), json!(downstreams));
     }
-    insert(
-        &mut table,
-        "access_policy",
-        spec.access_policy.as_ref().map(policy),
-    );
+    if let Some(access) = &spec.access_policy {
+        table.insert(
+            "access_policy".into(),
+            access_policy(access, oidc_provider)?,
+        );
+    }
     if let Some(retention) = &spec.retention_policy {
         table.insert(
             "retention_policy".into(),
@@ -372,6 +380,40 @@ pub fn repository_doc(key: &str, spec: &RepositorySpec) -> Result<Value, String>
         table.insert("event_webhooks".into(), json!(spec.event_webhooks));
     }
     Ok(json!({ "repository": { key: table } }))
+}
+
+/// The service accounts' rules go first: a rule that fails to evaluate ends
+/// evaluation with a deny, and theirs never fail.
+fn access_policy(access: &AccessPolicy, oidc_provider: Option<&str>) -> Result<Value, String> {
+    let mut rules = Vec::new();
+    if !access.service_accounts.is_empty() {
+        let provider = oidc_provider
+            .ok_or("accessPolicy.serviceAccounts needs the Registry's kubernetesOidc")?;
+        if access.default.as_deref() == Some("allow") {
+            return Err(
+                "accessPolicy.serviceAccounts needs a deny default: under allow, a matching rule denies"
+                    .to_string(),
+            );
+        }
+        // JSON strings are CEL string literals, so no value can inject CEL.
+        let quote = |s: &str| Value::from(s).to_string();
+        for account in &access.service_accounts {
+            let prefix = format!("system:serviceaccount:{}:", account.namespace);
+            let subject = match &account.name {
+                Some(name) => format!(" == {}", quote(&format!("{prefix}{name}"))),
+                None => format!(".startsWith({})", quote(&prefix)),
+            };
+            rules.push(format!(
+                r#"identity.oidc != null && identity.oidc.provider_name == {} && identity.oidc.claims["sub"]{subject} && request.action in ["get-manifest", "get-blob"]"#,
+                quote(provider)
+            ));
+        }
+    }
+    rules.extend(access.rules.iter().cloned());
+    Ok(policy(&Policy {
+        default: access.default.clone(),
+        rules,
+    }))
 }
 
 fn policy(policy: &Policy) -> Value {
@@ -764,7 +806,7 @@ pub fn digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crd::{Downstream, S3Storage, Scanner, Storage, Tls, WorkerPool};
+    use crate::crd::{Downstream, S3Storage, Scanner, ServiceAccountRef, Storage, Tls, WorkerPool};
 
     fn s3() -> Storage {
         Storage {
@@ -905,7 +947,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let doc = repository_doc("team/app", &spec).unwrap();
+        let doc = repository_doc("team/app", &spec, None).unwrap();
         let toml = to_toml(&doc).unwrap();
         let parsed: toml::Table = toml.parse().unwrap();
         assert_eq!(
@@ -923,6 +965,42 @@ mod tests {
                 Claim::Mirror("docker.io".into())
             ]
         );
+    }
+
+    #[test]
+    fn service_accounts_render_as_pull_rules_ahead_of_the_others() {
+        let account = |namespace: &str, name: Option<&str>| ServiceAccountRef {
+            namespace: namespace.into(),
+            name: name.map(Into::into),
+        };
+        let spec = |default: Option<&str>| RepositorySpec {
+            access_policy: Some(AccessPolicy {
+                default: default.map(Into::into),
+                rules: vec!["identity.username == 'ci'".into()],
+                service_accounts: vec![account("apps", Some("puller")), account("o'k", None)],
+            }),
+            ..Default::default()
+        };
+        let doc = repository_doc("team/app", &spec(None), Some("kube")).unwrap();
+        assert!(validate(&doc, &Known::new(&doc)).is_empty());
+        let rules = doc["repository"]["team/app"]["access_policy"]["rules"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rules.len(), 3);
+        assert_eq!(
+            rules[0],
+            r#"identity.oidc != null && identity.oidc.provider_name == "kube" && identity.oidc.claims["sub"] == "system:serviceaccount:apps:puller" && request.action in ["get-manifest", "get-blob"]"#
+        );
+        assert_eq!(
+            rules[1],
+            r#"identity.oidc != null && identity.oidc.provider_name == "kube" && identity.oidc.claims["sub"].startsWith("system:serviceaccount:o'k:") && request.action in ["get-manifest", "get-blob"]"#
+        );
+        assert_eq!(rules[2], "identity.username == 'ci'");
+
+        let error = repository_doc("team/app", &spec(None), None).unwrap_err();
+        assert!(error.contains("kubernetesOidc"), "{error}");
+        let error = repository_doc("team/app", &spec(Some("allow")), Some("kube")).unwrap_err();
+        assert!(error.contains("deny default"), "{error}");
     }
 
     #[test]

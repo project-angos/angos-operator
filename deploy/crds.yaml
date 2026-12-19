@@ -1584,6 +1584,26 @@
                           "type": "string"
                         },
                         "type": "array"
+                      },
+                      "serviceAccounts": {
+                        "description": "Service accounts of this cluster that may pull, with the token a\nCredentialProvider presents. Needs the Registry's kubernetesOidc and\na deny default.",
+                        "items": {
+                          "properties": {
+                            "name": {
+                              "description": "Every service account of the namespace when omitted.",
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "namespace": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "namespace"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
                       }
                     },
                     "type": "object"

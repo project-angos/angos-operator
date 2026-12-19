@@ -57,7 +57,6 @@ spec:
     default: deny
     rules:
       - "identity.username == 'ci'"
-      - >-
-        identity.oidc != null && identity.oidc.provider_name == 'kube' &&
-        identity.oidc.claims['sub'] == 'system:serviceaccount:apps:puller' &&
-        request.action in ['get-manifest', 'get-blob']
+    serviceAccounts:
+      - namespace: apps
+        name: puller

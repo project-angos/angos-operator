@@ -220,6 +220,11 @@ async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, 
         });
     }
 
+    let oidc_provider = spec.kubernetes_oidc.as_ref().map(|oidc| {
+        oidc.provider_name
+            .as_deref()
+            .unwrap_or(render::DEFAULT_PROVIDER)
+    });
     let repositories: Api<Repository> = Api::namespaced(client.clone(), &namespace);
     for repository in repositories.list(&ListParams::default()).await? {
         if repository.spec.registry != name {
@@ -230,18 +235,19 @@ async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, 
             .name
             .clone()
             .unwrap_or_else(|| repository.name_any());
-        let document = render::repository_doc(&key, &repository.spec).and_then(|mut doc| {
-            if spec.scanner.is_some() {
-                render::grant_scanner(&mut doc, /* global= */ false);
-            }
-            match render::validate(&doc, &known) {
-                errors if errors.is_empty() => {
-                    let claims = render::claims(&doc);
-                    Ok((doc, claims))
+        let document =
+            render::repository_doc(&key, &repository.spec, oidc_provider).and_then(|mut doc| {
+                if spec.scanner.is_some() {
+                    render::grant_scanner(&mut doc, /* global= */ false);
                 }
-                errors => Err(errors.join("; ")),
-            }
-        });
+                match render::validate(&doc, &known) {
+                    errors if errors.is_empty() => {
+                        let claims = render::claims(&doc);
+                        Ok((doc, claims))
+                    }
+                    errors => Err(errors.join("; ")),
+                }
+            });
         children.push(Child {
             snippet: format!("{name}-config-repository-{}", repository.name_any()),
             owner: repository

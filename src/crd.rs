@@ -445,7 +445,7 @@ pub struct RepositorySpec {
     pub downstreams: Vec<Downstream>,
     /// default allow or deny; CEL rules decide the opposite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub access_policy: Option<Policy>,
+    pub access_policy: Option<AccessPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_policy: Option<RetentionPolicy>,
     /// default scan or skip. Requires a scanner or `global.scan`.
@@ -512,6 +512,29 @@ pub struct Policy {
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessPolicy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+    /// Service accounts of this cluster that may pull, with the token a
+    /// CredentialProvider presents. Needs the Registry's kubernetesOidc and
+    /// a deny default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_accounts: Vec<ServiceAccountRef>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceAccountRef {
+    pub namespace: String,
+    /// Every service account of the namespace when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
