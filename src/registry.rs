@@ -12,24 +12,28 @@ use http::Request;
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::batch::v1::CronJob;
-use k8s_openapi::api::core::v1::{ConfigMap, Secret, Service, ServiceAccount};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Secret, Service, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{ClusterRoleBinding, Role, RoleBinding};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, OwnerReference, Time};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{
     Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams,
 };
+use kube::core::Selector;
 use kube::runtime::controller::{Action, Controller};
 use kube::runtime::finalizer::{Event, finalizer};
 use kube::runtime::reflector::ObjectRef;
-use kube::runtime::watcher;
+use kube::runtime::{PredicateConfig, predicates, watcher};
 use kube::{Client, Resource, ResourceExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tracing::{info, warn};
 
-use crate::crd::{ChildStatus, Identity, Registry, RegistryStatus, Repository};
+use crate::crd::{
+    ChildStatus, Identity, Registry, RegistryStatus, Repository, RepositoryBinding,
+    ServiceAccountRef,
+};
 use crate::credentials;
 use crate::render::{self, Claim, Known};
 use crate::workloads::{self, CLAIMS_ANNOTATION, MANAGER};
@@ -37,6 +41,10 @@ use crate::workloads::{self, CLAIMS_ANNOTATION, MANAGER};
 const FINALIZER: &str = "angos.dev/cleanup";
 /// Also bounds how long a rotated `passwordSecret` takes to apply.
 const RESYNC: Duration = Duration::from_secs(300);
+/// Well under the 1 MiB a ConfigMap holds. RepositoryBindings of other
+/// namespaces add to a Repository's document, so one too large is refused
+/// alone rather than failing every write of its Registry.
+const MAX_DOCUMENT: usize = 512 * 1024;
 
 pub struct Context {
     pub client: Client,
@@ -51,13 +59,23 @@ pub enum Error {
 }
 
 pub async fn run(context: Arc<Context>) {
-    use futures::StreamExt;
+    use futures::{StreamExt, future};
+    use kube::runtime::WatchStreamExt;
     let client = context.client.clone();
     let managed =
         watcher::Config::default().labels(&format!("app.kubernetes.io/managed-by={MANAGER}"));
     let parent = |registry: &str, namespace: Option<String>| {
         Some(ObjectRef::<Registry>::new(registry).within(&namespace?))
     };
+    // A namespace's labels decide whether Repositories accept its bindings.
+    let namespaces = watcher(
+        Api::<Namespace>::all(client.clone()),
+        watcher::Config::default(),
+    )
+    .default_backoff()
+    .applied_objects()
+    .predicate_filter(predicates::labels, PredicateConfig::default())
+    .filter_map(|namespace| future::ready(namespace.ok().map(drop)));
     Controller::new(
         Api::<Registry>::all(client.clone()),
         watcher::Config::default(),
@@ -74,10 +92,19 @@ pub async fn run(context: Arc<Context>) {
         move |repository| parent(&repository.spec.registry, repository.namespace()),
     )
     .watches(
-        Api::<Identity>::all(client),
+        Api::<Identity>::all(client.clone()),
         watcher::Config::default(),
         move |identity| parent(&identity.spec.registry, identity.namespace()),
     )
+    .watches(
+        Api::<RepositoryBinding>::all(client.clone()),
+        watcher::Config::default(),
+        |binding| {
+            let registry = &binding.spec.registry_ref;
+            Some(ObjectRef::<Registry>::new(&registry.name).within(&registry.namespace))
+        },
+    )
+    .reconcile_all_on(namespaces)
     .shutdown_on_signal()
     .run(reconcile, error_policy, context)
     .for_each(|result| async move {
@@ -108,6 +135,21 @@ async fn reconcile(registry: Arc<Registry>, context: Arc<Context>) -> Result<Act
                     &workloads::discovery_binding_name(&registry),
                 )
                 .await?;
+                let message = format!(
+                    "Registry {}/{} is deleted",
+                    registry.namespace().unwrap_or_default(),
+                    registry.name_any()
+                );
+                for binding in bindings_of(&context.client, &registry).await? {
+                    report_binding(
+                        &context.client,
+                        &binding,
+                        /* ok= */ false,
+                        "NotFound",
+                        message.clone(),
+                    )
+                    .await?;
+                }
                 Ok(Action::await_change())
             }
         }
@@ -142,6 +184,7 @@ struct Password {
 }
 
 async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, Error> {
+    use kube::core::SelectorExt;
     let name = registry.name_any();
     let namespace = registry.namespace().unwrap_or_default();
     let spec = &registry.spec;
@@ -225,6 +268,23 @@ async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, 
             .as_deref()
             .unwrap_or(render::DEFAULT_PROVIDER)
     });
+    let repository_bindings = bindings_of(client, registry).await?;
+    let labels: BTreeMap<String, BTreeMap<String, String>> = if repository_bindings.is_empty() {
+        BTreeMap::new()
+    } else {
+        Api::<Namespace>::all(client.clone())
+            .list_metadata(&ListParams::default())
+            .await?
+            .into_iter()
+            .map(|namespace| {
+                let name = namespace.name_any();
+                (name, namespace.metadata.labels.unwrap_or_default())
+            })
+            .collect()
+    };
+    let no_labels = BTreeMap::new();
+    let mut targets: Vec<Option<BindingTarget>> =
+        repository_bindings.iter().map(|_| None).collect();
     let repositories: Api<Repository> = Api::namespaced(client.clone(), &namespace);
     for repository in repositories.list(&ListParams::default()).await? {
         if repository.spec.registry != name {
@@ -235,10 +295,53 @@ async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, 
             .name
             .clone()
             .unwrap_or_else(|| repository.name_any());
-        let document =
-            render::repository_doc(&key, &repository.spec, oidc_provider).and_then(|mut doc| {
+        let snippet = format!("{name}-config-repository-{}", repository.name_any());
+        let selector = repository
+            .spec
+            .access_policy
+            .as_ref()
+            .and_then(|policy| policy.binding_namespace_selector.clone())
+            .map(Selector::try_from)
+            .transpose()
+            .map_err(|error| format!("accessPolicy.bindingNamespaceSelector: {error}"));
+        let mut bound = Vec::new();
+        for (binding, target) in repository_bindings.iter().zip(&mut targets) {
+            if binding.spec.repository != key {
+                continue;
+            }
+            let from = binding.namespace().unwrap_or_default();
+            let accepted = matches!(&selector, Ok(Some(selector))
+                if selector.matches(labels.get(&from).unwrap_or(&no_labels)));
+            if accepted && binding.spec.service_accounts.is_empty() {
+                bound.push(ServiceAccountRef {
+                    namespace: from.clone(),
+                    name: None,
+                });
+            } else if accepted {
+                bound.extend(binding.spec.service_accounts.iter().map(|account| {
+                    ServiceAccountRef {
+                        namespace: from.clone(),
+                        name: Some(account.clone()),
+                    }
+                }));
+            }
+            *target = Some(BindingTarget {
+                snippet: snippet.clone(),
+                repository: repository.name_any(),
+                accepted,
+            });
+        }
+        let document = selector
+            .and_then(|_| render::repository_doc(&key, &repository.spec, oidc_provider, &bound))
+            .and_then(|mut doc| {
                 if spec.scanner.is_some() {
                     render::grant_scanner(&mut doc, /* global= */ false);
+                }
+                let size = render::to_toml(&doc)?.len();
+                if size > MAX_DOCUMENT {
+                    return Err(format!(
+                        "renders to {size} bytes, over the {MAX_DOCUMENT} a document may take"
+                    ));
                 }
                 match render::validate(&doc, &known) {
                     errors if errors.is_empty() => {
@@ -249,7 +352,7 @@ async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, 
                 }
             });
         children.push(Child {
-            snippet: format!("{name}-config-repository-{}", repository.name_any()),
+            snippet,
             owner: repository
                 .controller_owner_ref(&())
                 .expect("listed objects have a uid"),
@@ -574,6 +677,48 @@ async fn apply_registry(registry: &Registry, client: &Client) -> Result<Action, 
             }
         }
     }
+    for (binding, target) in repository_bindings.iter().zip(&targets) {
+        let (ok, reason, message) = match target {
+            None => (
+                false,
+                "NotFound",
+                format!(
+                    "no Repository of Registry {namespace}/{name} has the key {}",
+                    binding.spec.repository
+                ),
+            ),
+            Some(target)
+                if refused.contains_key(&target.snippet)
+                    || children.iter().any(|child| {
+                        child.snippet == target.snippet && child.document.is_err()
+                    }) =>
+            {
+                (
+                    false,
+                    "RepositoryRefused",
+                    format!(
+                        "Repository {namespace}/{} is refused; see its status",
+                        target.repository
+                    ),
+                )
+            }
+            Some(target) if target.accepted => (
+                true,
+                "Rendered",
+                format!("rendered into ConfigMap {}", target.snippet),
+            ),
+            Some(target) => (
+                false,
+                "NotAllowed",
+                format!(
+                    "Repository {namespace}/{} accepts no binding from namespace {}",
+                    target.repository,
+                    binding.namespace().unwrap_or_default()
+                ),
+            ),
+        };
+        report_binding(client, binding, ok, reason, message).await?;
+    }
     let ready_replicas = server
         .status
         .as_ref()
@@ -863,6 +1008,54 @@ pub fn condition(
         status: status.to_string(),
         type_: type_.to_string(),
     }
+}
+
+/// What a RepositoryBinding names, as one pass found it.
+struct BindingTarget {
+    /// The ConfigMap of the Repository with the binding's key.
+    snippet: String,
+    repository: String,
+    accepted: bool,
+}
+
+async fn bindings_of(
+    client: &Client,
+    registry: &Registry,
+) -> Result<Vec<RepositoryBinding>, kube::Error> {
+    let (name, namespace) = (
+        registry.name_any(),
+        registry.namespace().unwrap_or_default(),
+    );
+    let bindings = Api::<RepositoryBinding>::all(client.clone())
+        .list(&ListParams::default())
+        .await?;
+    Ok(bindings
+        .into_iter()
+        .filter(|binding| {
+            let target = &binding.spec.registry_ref;
+            target.name == name && target.namespace == namespace
+        })
+        .collect())
+}
+
+async fn report_binding(
+    client: &Client,
+    binding: &RepositoryBinding,
+    ok: bool,
+    reason: &str,
+    message: String,
+) -> Result<(), kube::Error> {
+    let status = child_status(
+        binding.status.as_ref(),
+        binding.meta().generation,
+        ok,
+        reason,
+        message,
+        None,
+        None,
+    );
+    let bindings = Api::namespaced(client.clone(), &binding.namespace().unwrap_or_default());
+    patch_status(&bindings, binding, binding.status.as_ref(), status).await
 }
 
 fn child_status(

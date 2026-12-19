@@ -3,8 +3,9 @@
 # generated identities sign in, a push pulls back, a conflicting or invalid
 # Repository is refused without holding up anyone else's change, a rotated
 # password applies, every change reloads in place, the kubelet credential
-# provider lets a pod pull with its own token, and deleting the Registry
-# removes its cluster-scoped binding.
+# provider lets a pod pull with its own token, a RepositoryBinding grants
+# pulls only from the namespaces its Repository selects, and deleting the
+# Registry removes its cluster-scoped binding.
 #
 #   docker build -t localhost/angos-operator:e2e .
 #   test/e2e.sh
@@ -62,6 +63,7 @@ on_exit() {
     k --namespace angos-system logs deploy/angos-operator --tail=40 >&2 || true
     echo "--- resources" >&2
     kn get registries,repositories,identities,pods -o wide >&2 || true
+    k get repositorybindings --all-namespaces >&2 || true
     echo "--- registry log" >&2
     kn logs deploy/angos --tail=40 >&2 || true
     echo "kept the namespaces of kind cluster $cluster for inspection" >&2
@@ -97,7 +99,8 @@ fi
 kind load docker-image ${angos:+"$angos"} "$operator" --name "$cluster" >/dev/null
 k apply --server-side -f "$root/deploy/crds.yaml" >/dev/null
 k wait --for=condition=established --timeout=60s \
-  crd/registries.angos.dev crd/repositories.angos.dev crd/identities.angos.dev crd/credentialproviders.angos.dev >/dev/null
+  crd/registries.angos.dev crd/repositories.angos.dev crd/repositorybindings.angos.dev \
+  crd/identities.angos.dev crd/credentialproviders.angos.dev >/dev/null
 sed "s|image: ghcr.io/project-angos/angos-operator:0.1.0|image: $operator\n          imagePullPolicy: Never|" \
   "$root/deploy/operator.yaml" | k apply -f - >/dev/null
 # The tag stays the same across rebuilds.
@@ -105,7 +108,7 @@ k --namespace angos-system rollout restart deploy/angos-operator >/dev/null
 k --namespace angos-system rollout status deploy/angos-operator --timeout=120s >/dev/null
 
 echo "=== Deploy a Registry on rustfs"
-k delete namespace "$namespace" apps --ignore-not-found --wait >/dev/null
+k delete namespace "$namespace" apps tenant outsider --ignore-not-found --wait >/dev/null
 k create namespace "$namespace" >/dev/null
 k create namespace apps >/dev/null
 kn apply -f "$here/rustfs.yaml" >/dev/null
@@ -274,12 +277,49 @@ eventually 120 "a pod pulls with its service-account token" pulled puller Pulled
 eventually 120 "a service account the policy does not name is refused" pulled other Failed
 pulled other Pulled && fail "the other service account pulled"
 
+echo "=== A RepositoryBinding grants pulls where its Repository allows them"
+# The kubelet path is the one above; here a token checks the policy directly,
+# through the NodePort, since the kubelet's restarts ended the port-forward.
+manifest_status() {
+  docker exec "$node" curl -s -o /dev/null -w '%{http_code}' \
+    -u "kube:$(k --namespace "$1" create token puller --audience angos)" \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' http://localhost:30500/v2/team/app/manifests/e2e
+}
+reads() { [[ $(manifest_status "$1") == 200 ]]; }
+binding_is() { [[ $(condition repositorybinding/team --namespace "$1") == "$2" ]]; }
+for tenant in tenant outsider; do
+  k create namespace "$tenant" >/dev/null
+  k --namespace "$tenant" create serviceaccount puller >/dev/null
+  k --namespace "$tenant" apply -f - >/dev/null <<EOF
+apiVersion: angos.dev/v1alpha1
+kind: RepositoryBinding
+metadata:
+  name: team
+spec:
+  registryRef: { namespace: $namespace, name: angos }
+  repository: team
+  serviceAccounts: [puller]
+EOF
+done
+eventually 60 "a binding from an unselected namespace reports NotAllowed" binding_is tenant NotAllowed
+reads tenant && fail "a binding from an unselected namespace grants pulls"
+k label namespace tenant angos-e2e/tenant=true >/dev/null
+eventually 60 "labeling the namespace renders its binding" binding_is tenant Rendered
+eventually 30 "its service account reads the repository" reads tenant
+binding_is outsider NotAllowed || fail "the binding from the unlabeled namespace is accepted"
+reads outsider && fail "the binding from the unlabeled namespace grants pulls"
+k label namespace tenant angos-e2e/tenant- >/dev/null
+eventually 60 "unlabeling the namespace withdraws its binding" binding_is tenant NotAllowed
+withdrawn() { ! reads tenant; }
+eventually 30 "its service account no longer reads the repository" withdrawn
+
 echo "=== Deleting the Registry removes its cluster-scoped binding"
 binding=angos-issuer-discovery-$namespace-angos
 k get clusterrolebinding "$binding" >/dev/null || fail "no issuer discovery binding"
 kn delete registry angos --wait --timeout=60s >/dev/null
 k get clusterrolebinding "$binding" >/dev/null 2>&1 && fail "the binding outlived its Registry"
 echo "ok: the finalizer removed $binding"
+eventually 30 "the bindings of a deleted Registry report NotFound" binding_is outsider NotFound
 forgotten() {
   [[ $(condition credentialprovider/angos) == NoRegistries &&
     -z $(k get credentialprovider angos -o jsonpath='{.status.installed}{.status.registries}{.status.configMap}') ]]
@@ -287,5 +327,5 @@ forgotten() {
 eventually 60 "a CredentialProvider serving no Registry clears its status" forgotten
 
 k delete credentialprovider angos >/dev/null
-k delete namespace "$namespace" apps --wait=false >/dev/null
+k delete namespace "$namespace" apps tenant outsider --wait=false >/dev/null
 echo "PASS"

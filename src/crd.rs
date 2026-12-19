@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::{Affinity, ResourceRequirements, Toleration};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, LabelSelector};
 use kube::CustomResource;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
@@ -526,6 +526,11 @@ pub struct AccessPolicy {
     /// a deny default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_accounts: Vec<ServiceAccountRef>,
+    /// Namespaces whose RepositoryBindings may grant pulls to their own
+    /// service accounts. None when omitted; `{}` selects every namespace.
+    /// Needs the same as serviceAccounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_namespace_selector: Option<LabelSelector>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -559,6 +564,66 @@ pub struct ChildStatus {
     /// .dockerconfigjson, usable as an imagePullSecret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_name: Option<String>,
+}
+
+/// Asks a Repository, in any namespace, to let service accounts of this
+/// namespace pull. It takes effect once the Repository's
+/// `accessPolicy.bindingNamespaceSelector` selects this namespace; the
+/// Registry's reconcile reports here whether it did.
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[kube(
+    group = "angos.dev",
+    version = "v1alpha1",
+    kind = "RepositoryBinding",
+    namespaced,
+    status = "ChildStatus",
+    shortname = "arb",
+    category = "angos",
+    printcolumn(
+        name = "Registry",
+        type_ = "string",
+        json_path = ".spec.registryRef.name"
+    ),
+    printcolumn(name = "Repository", type_ = "string", json_path = ".spec.repository"),
+    printcolumn(
+        name = "Ready",
+        type_ = "string",
+        json_path = ".status.conditions[?(@.type==\"Ready\")].status"
+    ),
+    printcolumn(
+        name = "Reason",
+        type_ = "string",
+        json_path = ".status.conditions[?(@.type==\"Ready\")].reason"
+    ),
+    printcolumn(
+        name = "Age",
+        type_ = "date",
+        json_path = ".metadata.creationTimestamp"
+    )
+)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryBindingSpec {
+    /// The Registry whose Repository to ask, in any namespace.
+    pub registry_ref: RegistryRef,
+    /// The repository key, as image references name it, such as team/app.
+    pub repository: String,
+    /// Service accounts of this namespace; every one of them when empty.
+    /// Bounded, since they land in the Registry's configuration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        length(max = 32),
+        inner(
+            length(min = 1, max = 253),
+            pattern(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
+        )
+    )]
+    pub service_accounts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+pub struct RegistryRef {
+    pub namespace: String,
+    pub name: String,
 }
 
 /// A password identity, `[auth.identity.<metadata.name>]`, of a Registry in

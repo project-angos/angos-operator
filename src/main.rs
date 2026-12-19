@@ -25,6 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 crd::Registry::crd(),
                 crd::Repository::crd(),
                 crd::Identity::crd(),
+                crd::RepositoryBinding::crd(),
                 crd::CredentialProvider::crd(),
             ] {
                 println!("---\n{}", serde_json::to_string_pretty(&crd)?);

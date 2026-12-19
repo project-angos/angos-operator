@@ -60,3 +60,6 @@ spec:
     serviceAccounts:
       - namespace: apps
         name: puller
+    # Namespaces whose RepositoryBindings may grant pulls.
+    bindingNamespaceSelector:
+      matchLabels: { angos-e2e/tenant: "true" }

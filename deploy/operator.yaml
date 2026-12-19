@@ -16,10 +16,10 @@ metadata:
   name: angos-operator
 rules:
   - apiGroups: [angos.dev]
-    resources: [registries, repositories, identities, credentialproviders]
+    resources: [registries, repositories, repositorybindings, identities, credentialproviders]
     verbs: [get, list, watch, patch, update]
   - apiGroups: [angos.dev]
-    resources: [registries/status, repositories/status, identities/status, credentialproviders/status]
+    resources: [registries/status, repositories/status, repositorybindings/status, identities/status, credentialproviders/status]
     verbs: [get, patch, update]
   # Owner references that block their owner's deletion need this.
   - apiGroups: [angos.dev]
@@ -35,9 +35,10 @@ rules:
   - apiGroups: [batch]
     resources: [cronjobs, jobs]
     verbs: [get, list, watch, create, patch, update, delete]
-  # Where to install CredentialProviders.
+  # Where to install CredentialProviders, and the namespace labels a
+  # Repository's bindingNamespaceSelector matches.
   - apiGroups: [""]
-    resources: [nodes]
+    resources: [nodes, namespaces]
     verbs: [get, list, watch]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterrolebindings]
@@ -85,6 +86,19 @@ subjects:
   - kind: ServiceAccount
     name: angos-operator
     namespace: angos-system
+---
+# Lets namespace admins and editors ask for pulls with RepositoryBindings.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: angos-repository-binder
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+  - apiGroups: [angos.dev]
+    resources: [repositorybindings]
+    verbs: [get, list, watch, create, patch, update, delete, deletecollection]
 ---
 apiVersion: apps/v1
 kind: Deployment
