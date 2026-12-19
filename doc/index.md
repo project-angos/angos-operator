@@ -54,6 +54,7 @@ Start here if you are new to the operator.
 
 - [Registry](reference/registry.md)
 - [Repository](reference/repository.md)
+- [RepositoryBinding](reference/repository-binding.md)
 - [Identity](reference/identity.md)
 - [CredentialProvider](reference/credential-provider.md)
 - [Rendered Configuration](reference/rendered-configuration.md): precedence, owned keys, validation, claims, restarts

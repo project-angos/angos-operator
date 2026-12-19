@@ -55,11 +55,12 @@ Every [Endpoint](#endpoint) field, plus:
 
 ### AccessPolicy
 
-| Field             | Type                                      | Description                                                                                                                                                                                                                                                                                             |
-| ----------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default`         | string                                    | `allow` or `deny`. angos denies when it is omitted.                                                                                                                                                                                                                                                     |
-| `rules`           | [string]                                  | CEL expressions that decide the opposite of `default`.                                                                                                                                                                                                                                                  |
-| `serviceAccounts` | [[ServiceAccountRef](#serviceaccountref)] | Service accounts of this cluster that may pull, with the token a [CredentialProvider](credential-provider.md) presents. Each becomes a [rule](rendered-configuration.md#service-account-rules). Needs the Registry's [`kubernetesOidc`](registry.md#kubernetesoidc) and a `default` other than `allow`. |
+| Field                      | Type                                      | Description                                                                                                                                                                                                                                                                                           |
+| -------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`                  | string                                    | `allow` or `deny`. angos denies when it is omitted.                                                                                                                                                                                                                                                   |
+| `rules`                    | [string]                                  | CEL expressions that decide the opposite of `default`.                                                                                                                                                                                                                                                |
+| `serviceAccounts`          | [[ServiceAccountRef](#serviceaccountref)] | Service accounts of this cluster that may pull, with the token a [CredentialProvider](credential-provider.md) presents. They become [rules](rendered-configuration.md#service-account-rules). Needs the Registry's [`kubernetesOidc`](registry.md#kubernetesoidc) and a `default` other than `allow`. |
+| `bindingNamespaceSelector` | LabelSelector                             | Namespaces whose [RepositoryBindings](repository-binding.md) may grant pulls to their own service accounts. None when omitted; `{}` selects every namespace. Needs the same as `serviceAccounts`.                                                                                                     |
 
 ### ServiceAccountRef
 
@@ -94,8 +95,9 @@ scanner read:
 identity.username == 'angos-scanner' && request.action in ['get-manifest', 'get-blob']
 ```
 
-Each entry of `accessPolicy.serviceAccounts` also becomes a rule, ahead of
-`rules`: see [Service Account Rules](rendered-configuration.md#service-account-rules).
+`accessPolicy.serviceAccounts` and the RepositoryBindings it accepts also
+become rules, ahead of `rules`: see
+[Service Account Rules](rendered-configuration.md#service-account-rules).
 
 ## Status
 

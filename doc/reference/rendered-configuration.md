@@ -81,16 +81,18 @@ The second applies to Repositories and to repositories written in `spec.config`.
 
 ## Service Account Rules
 
-Each entry of a Repository's `accessPolicy.serviceAccounts` becomes one rule,
-ahead of the Repository's own `rules`. A rule that fails to evaluate ends
+A Repository's `accessPolicy.serviceAccounts`, and the service accounts of the
+[RepositoryBindings](repository-binding.md) its `bindingNamespaceSelector`
+accepts, become rules ahead of the Repository's own `rules`: one per namespace,
+however many entries and bindings name it. A rule that fails to evaluate ends
 evaluation with a deny; these never fail, so a faulty rule of yours cannot
 block them. `<provider>` is the Registry's `kubernetesOidc.providerName`,
 `kube` by default.
 
-| Entry                  | Rule                                                                                                                                                                                                  |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `namespace` and `name` | `identity.oidc != null && identity.oidc.provider_name == "<provider>" && identity.oidc.claims["sub"] == "system:serviceaccount:<namespace>:<name>" && request.action in ["get-manifest", "get-blob"]` |
-| `namespace` only       | The same, with `identity.oidc.claims["sub"].startsWith("system:serviceaccount:<namespace>:")`                                                                                                         |
+| Namespace granted                   | Rule                                                                                                                                                                                                       |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Named service accounts              | `identity.oidc != null && identity.oidc.provider_name == "<provider>" && identity.oidc.claims["sub"] in ["system:serviceaccount:<namespace>:<name>", …] && request.action in ["get-manifest", "get-blob"]` |
+| Every service account, by any grant | The same, with `identity.oidc.claims["sub"].startsWith("system:serviceaccount:<namespace>:")`                                                                                                              |
 
 The operator quotes values as CEL string literals, so no namespace or name can
 change a rule. The provider check keeps out tokens of other clusters, whose `sub` has the
@@ -144,8 +146,10 @@ A failure refuses that document, which reports `Invalid`.
   `skip`; `index.default` is `index` or `skip`; `retention_policy` has no
   `default`. Globally and per repository.
 - Every policy rule is non-empty and parses as CEL.
-- A Repository with `accessPolicy.serviceAccounts` belongs to a Registry with
-  `kubernetesOidc`, and its `accessPolicy.default` is not `allow`.
+- A Repository with `accessPolicy.serviceAccounts` or
+  `bindingNamespaceSelector` belongs to a Registry with `kubernetesOidc`, its
+  `accessPolicy.default` is not `allow`, and its selector is a valid label
+  selector. Bindings play no part in these checks.
 - A `scan` or `index` policy sets `default` or `rules`, except `global.scan`.
 - No `scan` or `index` rule reads `last_pulled_at` or `top_pulled` unless
   `global.update_pull_time` is `true`.
@@ -157,7 +161,9 @@ A failure refuses that document, which reports `Invalid`.
   `event_webhook` of the Registry's document.
 - A repository's `authorization_webhook`, unless empty, is an `auth.webhook` of
   the Registry's document.
-- The document is representable as TOML.
+- The document is representable as TOML, in at most 512 KiB. Bindings add to
+  a Repository's document; one that grows past the limit is refused on its
+  own instead of failing the ConfigMap write of the whole pass.
 
 The operator does not run `angos validate`. A configuration it accepts may still
 be refused by angos, which then logs `Failed to reload the configuration` and

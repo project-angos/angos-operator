@@ -18,10 +18,13 @@ See the [documentation](doc/index.md): tutorials, how-to guides, reference and e
 | -------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Registry`           | Namespace | The server Deployment and Service, storage, `[server]`, `[server.tls]`, `[auth.token_service]`, `[auth.oidc.<kube>]`, `[global.job_queue]` and worker Deployments, the `angos scanner` service and `[global.scan]`, maintenance CronJobs, and any other angos key through `spec.config` |
 | `Repository`         | Namespace | One `[repository."<name>"]`: upstreams, downstreams, access, retention, scan and index policies, immutable tags, webhooks                                                                                                                                                               |
+| `RepositoryBinding`  | Namespace | Pull rules for its namespace's service accounts, in a Repository of any namespace that selects it                                                                                                                                                                                       |
 | `Identity`           | Namespace | One `[auth.identity.<name>]`, with a generated password and pull secret, or your own password                                                                                                                                                                                           |
 | `CredentialProvider` | Cluster   | The node installer for `angos-credential-provider`, the kubelet's `CredentialProviderConfig`, and the node audience grant                                                                                                                                                               |
 
 Repositories and Identities name their Registry in `spec.registry` and live in its namespace.
+RepositoryBindings live in the namespace whose service accounts they grant, and name the Registry
+and repository key they ask to pull from.
 
 ### How each angos primitive is covered
 

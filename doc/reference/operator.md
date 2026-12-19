@@ -33,10 +33,10 @@ the CredentialProvider.
 
 ## What Triggers a Reconcile
 
-| Controller         | Watches                                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Registry           | Registries; Repositories and Identities, mapped to the Registry they name; Deployments, Services, CronJobs, ConfigMaps, Secrets and Roles it owns                    |
-| CredentialProvider | CredentialProviders; Jobs and ConfigMaps it owns; every Registry, which re-runs every CredentialProvider; nodes, on a change of boot ID, readiness, labels or taints |
+| Controller         | Watches                                                                                                                                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registry           | Registries; Repositories, RepositoryBindings and Identities, mapped to the Registry they name; Deployments, Services, CronJobs, ConfigMaps, Secrets and Roles it owns; namespaces, on a change of labels, which re-runs every Registry |
+| CredentialProvider | CredentialProviders; Jobs and ConfigMaps it owns; every Registry, which re-runs every CredentialProvider; nodes, on a change of boot ID, readiness, labels or taints                                                                   |
 
 A change to a Secret the operator does not own, such as a `passwordSecret`,
 triggers nothing: it applies at the next resync.
@@ -51,6 +51,7 @@ triggers nothing: it applies at the next resync.
 | ServiceAccount                  | `angos-operator`                                                                |
 | ClusterRole, ClusterRoleBinding | `angos-operator`                                                                |
 | ClusterRoleBinding              | `angos-operator-issuer-discovery`, to `system:service-account-issuer-discovery` |
+| ClusterRole                     | `angos-repository-binder`, aggregated to `admin` and `edit`: RepositoryBindings |
 | Deployment                      | `angos-operator`                                                                |
 
 The Deployment runs one replica with the `Recreate` strategy, since there is no
@@ -62,13 +63,13 @@ MiB.
 
 | API group                   | Resources                                                              | Verbs                                  | For                                                                    |
 | --------------------------- | ---------------------------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------- |
-| `angos.dev`                 | the four kinds                                                         | get, list, watch, patch, update        | Reconciling, and finalizers                                            |
+| `angos.dev`                 | the five kinds                                                         | get, list, watch, patch, update        | Reconciling, and finalizers                                            |
 | `angos.dev`                 | their `/status`                                                        | get, patch, update                     | Status                                                                 |
-| `angos.dev`                 | their `/finalizers`                                                    | update                                 | Owner references that block deletion                                   |
+| `angos.dev`                 | `/finalizers` of all but RepositoryBindings                            | update                                 | Owner references that block deletion                                   |
 | core                        | configmaps, secrets, services, serviceaccounts, persistentvolumeclaims | all but deletecollection               | Registry objects                                                       |
 | `apps`                      | deployments                                                            | all but deletecollection               | Server, workers, scanner                                               |
 | `batch`                     | cronjobs, jobs                                                         | all but deletecollection               | Maintenance; install Jobs                                              |
-| core                        | nodes                                                                  | get, list, watch                       | Install targets                                                        |
+| core                        | nodes, namespaces                                                      | get, list, watch                       | Install targets; the labels `bindingNamespaceSelector` matches         |
 | `rbac.authorization.k8s.io` | roles, rolebindings, clusterroles, clusterrolebindings                 | all but deletecollection               | Registry Roles; issuer discovery; audience grants                      |
 | `rbac.authorization.k8s.io` | clusterroles `system:service-account-issuer-discovery`                 | bind                                   | Issuer-discovery bindings                                              |
 | core                        | `*`                                                                    | request-serviceaccounts-token-audience | Granting it to `system:nodes`, which RBAC requires the granter to hold |

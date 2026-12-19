@@ -62,6 +62,50 @@ See [what it renders](../reference/rendered-configuration.md#service-account-rul
 The global policy must also let OIDC identities through `get-api-version` and
 `get-token`, and defer to the repository with `has_repository_policy()`.
 
+### Let Teams Grant Their Own
+
+Instead of listing every team's service accounts, let the namespaces you choose
+ask for pulls themselves, with a
+[RepositoryBinding](../reference/repository-binding.md). Select them in the
+Repository, by a label only cluster admins can set on a namespace:
+
+```yaml
+spec:
+  accessPolicy:
+    default: deny
+    bindingNamespaceSelector:
+      matchLabels: { angos.dev/pulls-from: registry-angos }
+```
+
+```bash
+kubectl label namespace production angos.dev/pulls-from=registry-angos
+```
+
+A team then grants its own service accounts, in its own namespace. The
+operator's install aggregates the permission to the `admin` and `edit` roles:
+
+```yaml
+apiVersion: angos.dev/v1alpha1
+kind: RepositoryBinding
+metadata:
+  name: team-app
+  namespace: production
+spec:
+  registryRef: { namespace: registry, name: angos }
+  repository: team/app
+  serviceAccounts: [app]
+```
+
+```bash
+kubectl -n production get repositorybinding team-app
+```
+
+`Rendered` means its service accounts may pull; `NotAllowed` means the
+Repository does not select the namespace. To stop accepting bindings from a
+namespace, remove its label: its grants go with the next reconcile. Cap how
+many bindings a namespace can make with a ResourceQuota on
+`count/repositorybindings.angos.dev`.
+
 ## Step 3: Install the Provider
 
 Pick a release of

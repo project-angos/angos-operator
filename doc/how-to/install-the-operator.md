@@ -63,8 +63,9 @@ kubectl -n angos-system logs deployment/angos-operator
 kubectl get crd | grep angos.dev
 ```
 
-The four CRDs are `registries`, `repositories`, `identities` and
-`credentialproviders`. `kubectl get angos -A` lists every resource of all four.
+The five CRDs are `registries`, `repositories`, `repositorybindings`,
+`identities` and `credentialproviders`. `kubectl get angos -A` lists every
+resource of all five.
 
 ## Upgrade
 
@@ -96,7 +97,7 @@ finalizer can remove their cluster-scoped bindings:
 
 ```bash
 kubectl delete credentialproviders --all
-kubectl delete registries,repositories,identities --all-namespaces --all
+kubectl delete registries,repositories,repositorybindings,identities --all-namespaces --all
 kubectl delete -f https://github.com/project-angos/angos-operator/releases/download/$VERSION/operator.yaml
 kubectl delete -f https://github.com/project-angos/angos-operator/releases/download/$VERSION/crds.yaml
 ```

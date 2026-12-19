@@ -72,22 +72,24 @@ reference, a scanner and its address, a worker pool and the job queue.
 ## One Pass Sees Everything
 
 Repositories and Identities are not reconciled one by one. Any change to one of
-them, or to their Registry, triggers a single pass over the Registry and all of
-its children. The pass needs that view: whether a repository name is free
-depends on every other repository.
+them, to a RepositoryBinding naming the Registry, to a namespace's labels, or to
+the Registry itself, triggers a single pass over the Registry and all of its
+children. The pass needs that view: whether a repository name is free depends
+on every other repository, and a Repository's rules on the bindings it accepts.
 
 A pass runs in a fixed order:
 
 1. Render the Registry's own document and check it. If it fails, stop and
    change nothing.
-2. Render and check each Identity and Repository.
+2. Render and check each Identity and Repository, with the service accounts
+   of the RepositoryBindings each one's selector accepts.
 3. Arbitrate the names they claim against what is live.
 4. Write the generated Secrets: password hashes, signing key, scanner token.
 5. Grant the registry read on every Secret the documents reference.
 6. Write the accepted documents.
 7. Write the workloads: volume, server, workers, scanner, CronJobs.
 8. Delete what is no longer wanted.
-9. Report each resource's status.
+9. Report each resource's status, RepositoryBindings included.
 
 The order matters. angos must never see a reference to a Secret it may not yet
 read, so the Role comes before the documents. A refused document's previous

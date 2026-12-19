@@ -28,6 +28,26 @@ Secrets:
   the label `angos.dev/config=<registry>`, including one the operator did not
   write and never checks.
 
+### RepositoryBindings Cross It With Consent
+
+A [RepositoryBinding](../reference/repository-binding.md) lives in another
+namespace, and asks a Repository to let that namespace's service accounts pull.
+It follows the Gateway API's model: the side that owns the resource consents.
+A binding does nothing until its Repository's `bindingNamespaceSelector`
+selects the binding's namespace, and the selector is written by whoever may
+write the Repository.
+
+A binding grants only `get-manifest` and `get-blob`, to service accounts of its
+own namespace, the only ones whose `sub` the rendered rule names. Its values
+reach the configuration as quoted CEL literals, never as expressions. It cannot
+make its Repository invalid, since only the Repository's own fields are
+checked, and a Repository that grows too large is refused alone.
+
+Select namespaces by a label that their own admins cannot set. The built-in
+`admin` and `edit` roles do not include updating namespaces, so a label set by
+cluster admins, or `kubernetes.io/metadata.name`, which the API server sets,
+holds. A selector of `{}` accepts every namespace of the cluster.
+
 ## Least Privilege for the Registry
 
 The registry's service account may read every ConfigMap in its namespace, since
