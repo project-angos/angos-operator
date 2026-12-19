@@ -1,0 +1,136 @@
+# The operator, in angos-system. Apply deploy/crds.yaml first.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: angos-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: angos-operator
+  namespace: angos-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: angos-operator
+rules:
+  - apiGroups: [angos.dev]
+    resources: [registries, repositories, identities, credentialproviders]
+    verbs: [get, list, watch, patch, update]
+  - apiGroups: [angos.dev]
+    resources: [registries/status, repositories/status, identities/status, credentialproviders/status]
+    verbs: [get, patch, update]
+  # Owner references that block their owner's deletion need this.
+  - apiGroups: [angos.dev]
+    resources: [registries/finalizers, repositories/finalizers, identities/finalizers, credentialproviders/finalizers]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services, serviceaccounts, persistentvolumeclaims]
+    verbs: [get, list, watch, create, patch, update, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, patch, update, delete]
+  # CronJobs for maintenance, and a Job per node for CredentialProviders.
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch, create, patch, update, delete]
+  # Where to install CredentialProviders.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterrolebindings]
+    verbs: [get, list, watch, create, patch, update, delete]
+  # Grants each registry with kubernetesOidc the issuer discovery read.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [system:service-account-issuer-discovery]
+    verbs: [bind]
+  # Held so it can be granted to system:nodes for each CredentialProvider's
+  # audience; only the node authorizer ever checks it.
+  - apiGroups: [""]
+    resources: ["*"]
+    verbs: [request-serviceaccounts-token-audience]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [get, list, watch, create, patch, update, delete]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch, create, patch, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: angos-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: angos-operator
+subjects:
+  - kind: ServiceAccount
+    name: angos-operator
+    namespace: angos-system
+---
+# Reads the cluster's issuer for a kubernetesOidc without one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: angos-operator-issuer-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:service-account-issuer-discovery
+subjects:
+  - kind: ServiceAccount
+    name: angos-operator
+    namespace: angos-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: angos-operator
+  namespace: angos-system
+  labels:
+    app.kubernetes.io/name: angos-operator
+spec:
+  replicas: 1
+  # One instance at a time: there is no leader election.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: angos-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: angos-operator
+    spec:
+      serviceAccountName: angos-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: ghcr.io/project-angos/angos-operator:0.1.0
+          env:
+            - name: RUST_LOG
+              value: info
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
