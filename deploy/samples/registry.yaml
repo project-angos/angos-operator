@@ -1,0 +1,90 @@
+# A production-shaped registry: S3 storage, TLS from cert-manager with
+# optional mTLS, a token service, GitHub Actions and Kubernetes OIDC, durable
+# job workers autoscaled by KEDA, a Grype scanner, and scheduled maintenance.
+apiVersion: angos.dev/v1alpha1
+kind: Registry
+metadata:
+  name: angos
+  namespace: registry
+spec:
+  replicas: 3
+  hostnames: [cr.example.com]
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  pod:
+    priorityClassName: system-cluster-critical
+  storage:
+    s3:
+      endpoint: https://s3.eu-west-1.amazonaws.com
+      bucket: example-registry
+      region: eu-west-1
+      # Keys access-key-id and secret-key; a rotation applies without a restart.
+      credentialsSecret: registry-s3
+  tls:
+    # cert-manager renews it; angos reloads it in place.
+    secretName: registry-tls
+    clientCa: { configMap: corporate-ca, key: ca.crt }
+    clientAuth: optional
+  tokenService:
+    realm: https://cr.example.com/token
+    ttlSecs: 3600
+  kubernetesOidc: {}
+  workers:
+    - name: cache
+      queues: [cache]
+      autoscaling:
+        maxReplicas: 10
+        prometheusAddress: http://prometheus.monitoring:9090
+    - name: background
+      queues: [replication, scan, index]
+      replicas: 2
+  scanner:
+    engine: grype
+    image: anchore/grype:v0.104.0
+  maintenance:
+    prune: { schedule: "15 * * * *", args: ["-u", "24h"] }
+    scrub: { schedule: "45 * * * *" }
+    reconcileReplication: { schedule: "0 3 * * *" }
+    reconcileScan: { schedule: "0 4 * * *" }
+    reconcileIndex: { schedule: "0 5 * * *" }
+  # Everything else, in angos' own keys.
+  config:
+    global:
+      update_pull_time: true
+      trusted_proxies: ["10.0.0.0/8"]
+      access_policy:
+        default: deny
+        rules:
+          - "request.action in ['healthz', 'readyz', 'metrics', 'ui-asset', 'ui-config']"
+          - "request.action in ['get-token', 'get-api-version'] && (identity.username != null || identity.oidc != null)"
+          - "has_repository_policy()"
+      retention_policy:
+        rules: ["image.pushed_at > now() - days(90)", "top_pulled(10)"]
+      scan:
+        rules: ["image.scanned_at < now() - days(7)"]
+      index:
+        default: skip
+        rules: ["image.tag == 'latest'"]
+    auth:
+      oidc:
+        github-actions:
+          issuer: https://token.actions.githubusercontent.com
+          required_claims: [repository, actor]
+    event_webhook:
+      audit:
+        url: https://audit.example.com/angos
+        policy: async
+        events: [manifest.push, manifest.delete, tag.delete]
+        token: { from_secret: audit-webhook, key: token }
+    cache:
+      redis:
+        url: { from_secret: registry-redis, key: url }
+        key_prefix: angos
+    observability:
+      tracing:
+        endpoint: http://otel-collector.monitoring:4317
+        sampling_rate: 0.1
+    ui:
+      enabled: true
+      name: Example Registry

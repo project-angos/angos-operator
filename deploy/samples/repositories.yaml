@@ -1,0 +1,84 @@
+# A hosted repository pushed from CI and pulled by workloads with their own
+# token, a Docker Hub pull-through cache, and a repository replicated to a
+# second region.
+apiVersion: angos.dev/v1alpha1
+kind: Repository
+metadata:
+  name: team-app
+  namespace: registry
+spec:
+  registry: angos
+  name: team/app
+  immutableTags: true
+  immutableTagsExclusions: ["^latest$"]
+  accessPolicy:
+    default: deny
+    rules:
+      - "identity.username == 'admin'"
+      - "identity.oidc != null && identity.oidc.claims['repository'] == 'example-org/app'"
+      - >-
+        identity.oidc != null && identity.oidc.provider_name == 'kube' &&
+        identity.oidc.claims['sub'].startsWith('system:serviceaccount:production:') &&
+        request.action in ['get-manifest', 'get-blob']
+  retentionPolicy:
+    rules: ["image.tag != null && image.pushed_at > now() - days(30)"]
+  scan:
+    default: scan
+  index:
+    default: index
+  eventWebhooks: [audit]
+---
+apiVersion: angos.dev/v1alpha1
+kind: Repository
+metadata:
+  name: hub
+  namespace: registry
+spec:
+  registry: angos
+  upstreamNamespace: docker.io
+  immutableTags: true
+  immutableTagsExclusions: ["^latest$", "^main$", "^stable$", "^nightly.*$"]
+  accessPolicy:
+    default: allow
+  upstreams:
+    - url: https://registry-1.docker.io
+      # Keys username and password, such as a kubernetes.io/basic-auth Secret.
+      credentialsSecret: docker-hub
+---
+apiVersion: angos.dev/v1alpha1
+kind: Repository
+metadata:
+  name: platform
+  namespace: registry
+spec:
+  registry: angos
+  accessPolicy:
+    default: deny
+    rules: ["identity.username == 'admin'", "identity.username == 'replicator'"]
+  downstreams:
+    - name: eu-west
+      url: https://cr-eu.example.com
+      credentialsSecret: replicator-eu
+      ca: { secret: cr-eu-ca, key: ca.crt }
+      mode: event+reconcile
+      namespaceFilter: ["^platform/.*"]
+---
+# A password identity: its generated password lands in admin-credentials, a
+# kubernetes.io/dockerconfigjson Secret usable as an imagePullSecret.
+apiVersion: angos.dev/v1alpha1
+kind: Identity
+metadata:
+  name: admin
+  namespace: registry
+spec:
+  registry: angos
+---
+# The identity other registries replicate here with, from a password you own.
+apiVersion: angos.dev/v1alpha1
+kind: Identity
+metadata:
+  name: replicator
+  namespace: registry
+spec:
+  registry: angos
+  passwordSecret: { name: replicator-password, key: password }
