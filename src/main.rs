@@ -1,3 +1,4 @@
+mod credential_provider;
 mod credentials;
 // kube-derive takes one `printcolumn(...)` per column, which clippy reads as
 // the same attribute repeated.
@@ -12,20 +13,25 @@ use std::sync::Arc;
 use kube::{Client, CustomResourceExt};
 use tracing_subscriber::EnvFilter;
 
-/// `angos-operator crds` prints the CustomResourceDefinitions; with no
-/// argument it runs the controller until SIGTERM.
+/// `angos-operator crds` prints the CustomResourceDefinitions; `install` is
+/// the credential provider's install Job; with no argument it runs the
+/// controllers until SIGTERM.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if let Some("crds") = std::env::args().nth(1).as_deref() {
-        for crd in [
-            crd::Registry::crd(),
-            crd::Repository::crd(),
-            crd::Identity::crd(),
-            crd::CredentialProvider::crd(),
-        ] {
-            println!("---\n{}", serde_json::to_string_pretty(&crd)?);
+    match std::env::args().nth(1).as_deref() {
+        Some("install") => return credential_provider::install().await,
+        Some("crds") => {
+            for crd in [
+                crd::Registry::crd(),
+                crd::Repository::crd(),
+                crd::Identity::crd(),
+                crd::CredentialProvider::crd(),
+            ] {
+                println!("---\n{}", serde_json::to_string_pretty(&crd)?);
+            }
+            return Ok(());
         }
-        return Ok(());
+        _ => {}
     }
 
     tracing_subscriber::fmt()
@@ -34,6 +40,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let client = Client::try_default().await?;
-    registry::run(Arc::new(registry::Context { client })).await;
+    // The install Jobs of CredentialProviders run in the operator's namespace.
+    let namespace = std::env::var("POD_NAMESPACE").unwrap_or_else(|_| "angos-system".to_string());
+    let context = Arc::new(registry::Context {
+        client: client.clone(),
+    });
+    tokio::join!(
+        registry::run(context),
+        credential_provider::run(Arc::new(credential_provider::Context { client, namespace })),
+    );
     Ok(())
 }
