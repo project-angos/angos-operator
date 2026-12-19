@@ -1,0 +1,63 @@
+# The registry under test: S3 on the rustfs of rustfs.yaml, a token service,
+# Kubernetes OIDC for the credential provider, a worker pool and a scrub
+# CronJob the suite runs by hand.
+apiVersion: angos.dev/v1alpha1
+kind: Registry
+metadata:
+  name: angos
+spec:
+  # The operator's default image, unless e2e.sh is given ANGOS_IMAGE.
+  # The kubelet pulls through the NodePort on the node itself.
+  hostnames: [localhost:30500]
+  service:
+    type: NodePort
+    nodePort: 30500
+  storage:
+    s3:
+      endpoint: http://rustfs:9000
+      bucket: angos-e2e
+      region: us-east-1
+      credentialsSecret: s3
+  tokenService:
+    ttlSecs: 600
+  kubernetesOidc: {}
+  workers:
+    - name: jobs
+  maintenance:
+    scrub:
+      schedule: "45 * * * *"
+      suspend: true
+  config:
+    global:
+      # Presigned rustfs URLs do not resolve outside the cluster.
+      enable_blob_redirect: false
+      enable_manifest_redirect: false
+      access_policy:
+        default: deny
+        rules:
+          - "request.action in ['healthz', 'readyz', 'metrics']"
+          - "request.action in ['get-token', 'get-api-version'] && (identity.username != null || identity.oidc != null)"
+          - "has_repository_policy()"
+---
+apiVersion: angos.dev/v1alpha1
+kind: Identity
+metadata:
+  name: ci
+spec:
+  registry: angos
+---
+# The ci identity pushes; one workload pulls with its own service-account token.
+apiVersion: angos.dev/v1alpha1
+kind: Repository
+metadata:
+  name: team
+spec:
+  registry: angos
+  accessPolicy:
+    default: deny
+    rules:
+      - "identity.username == 'ci'"
+      - >-
+        identity.oidc != null && identity.oidc.provider_name == 'kube' &&
+        identity.oidc.claims['sub'] == 'system:serviceaccount:apps:puller' &&
+        request.action in ['get-manifest', 'get-blob']
