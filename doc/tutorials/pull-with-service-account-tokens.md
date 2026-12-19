@@ -68,10 +68,9 @@ spec:
     default: deny
     rules:
       - "identity.username == 'alice'"
-      - >-
-        identity.oidc != null && identity.oidc.provider_name == 'kube' &&
-        identity.oidc.claims['sub'] == 'system:serviceaccount:default:puller' &&
-        request.action in ['get-manifest', 'get-blob']
+    serviceAccounts:
+      - namespace: default
+        name: puller
 ```
 
 ```bash

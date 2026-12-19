@@ -13,21 +13,21 @@ rendered into the ConfigMap `<registry>-config-repository-<metadata.name>`.
 
 ## Spec
 
-| Field                     | Type                        | Default         | angos key                   | Description                                                                                                                              |
-| ------------------------- | --------------------------- | --------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `registry`                | string                      | required        |                             | Name of the Registry, in this namespace.                                                                                                 |
-| `name`                    | string                      | `metadata.name` | the section name            | The repository key: a namespace prefix such as `team/app`. It must not overlap another repository's.                                     |
-| `upstreamNamespace`       | string                      | none            | `namespace`                 | The registry namespace a pull-through repository mirrors, such as `docker.io`, as clients name it in `?ns=`. Unique across the registry. |
-| `immutableTags`           | bool                        | angos' default  | `immutable_tags`            |                                                                                                                                          |
-| `immutableTagsExclusions` | [string]                    | `[]`            | `immutable_tags_exclusions` | Regex patterns of tags that stay mutable.                                                                                                |
-| `upstreams`               | [[Endpoint](#endpoint)]     | `[]`            | `upstream`                  | Pull-through upstreams, tried in order.                                                                                                  |
-| `downstreams`             | [[Downstream](#downstream)] | `[]`            | `downstream`                | Registries this repository's changes replicate to.                                                                                       |
-| `accessPolicy`            | [Policy](#policy)           | none            | `access_policy`             | `default` is `allow` or `deny`; rules decide the opposite.                                                                               |
-| `retentionPolicy`         | `{rules}`                   | none            | `retention_policy`          | CEL rules; takes no `default`.                                                                                                           |
-| `scan`                    | [Policy](#policy)           | none            | `scan`                      | `default` is `scan` or `skip`. Needs a [scanner](registry.md#scanner) or `global.scan`.                                                  |
-| `index`                   | [Policy](#policy)           | none            | `index`                     | `default` is `index` or `skip`.                                                                                                          |
-| `authorizationWebhook`    | string                      | none            | `authorization_webhook`     | An `auth.webhook` name of the Registry's `config`. An empty string disables the global one here.                                         |
-| `eventWebhooks`           | [string]                    | `[]`            | `event_webhooks`            | `event_webhook` names of the Registry's `config`, replacing the global list.                                                             |
+| Field                     | Type                          | Default         | angos key                   | Description                                                                                                                              |
+| ------------------------- | ----------------------------- | --------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `registry`                | string                        | required        |                             | Name of the Registry, in this namespace.                                                                                                 |
+| `name`                    | string                        | `metadata.name` | the section name            | The repository key: a namespace prefix such as `team/app`. It must not overlap another repository's.                                     |
+| `upstreamNamespace`       | string                        | none            | `namespace`                 | The registry namespace a pull-through repository mirrors, such as `docker.io`, as clients name it in `?ns=`. Unique across the registry. |
+| `immutableTags`           | bool                          | angos' default  | `immutable_tags`            |                                                                                                                                          |
+| `immutableTagsExclusions` | [string]                      | `[]`            | `immutable_tags_exclusions` | Regex patterns of tags that stay mutable.                                                                                                |
+| `upstreams`               | [[Endpoint](#endpoint)]       | `[]`            | `upstream`                  | Pull-through upstreams, tried in order.                                                                                                  |
+| `downstreams`             | [[Downstream](#downstream)]   | `[]`            | `downstream`                | Registries this repository's changes replicate to.                                                                                       |
+| `accessPolicy`            | [AccessPolicy](#accesspolicy) | none            | `access_policy`             | `default` is `allow` or `deny`; rules decide the opposite.                                                                               |
+| `retentionPolicy`         | `{rules}`                     | none            | `retention_policy`          | CEL rules; takes no `default`.                                                                                                           |
+| `scan`                    | [Policy](#policy)             | none            | `scan`                      | `default` is `scan` or `skip`. Needs a [scanner](registry.md#scanner) or `global.scan`.                                                  |
+| `index`                   | [Policy](#policy)             | none            | `index`                     | `default` is `index` or `skip`.                                                                                                          |
+| `authorizationWebhook`    | string                        | none            | `authorization_webhook`     | An `auth.webhook` name of the Registry's `config`. An empty string disables the global one here.                                         |
+| `eventWebhooks`           | [string]                      | `[]`            | `event_webhooks`            | `event_webhook` names of the Registry's `config`, replacing the global list.                                                             |
 
 ### Endpoint
 
@@ -53,7 +53,24 @@ Every [Endpoint](#endpoint) field, plus:
 | `maxConcurrentPushes` | int ≥ 1  | angos' default    | `max_concurrent_pushes` |                                                                               |
 | `prune`               | bool     | angos' default    | `prune`                 | Delete downstream-only tags on reconcile. Unsafe between active-active peers. |
 
+### AccessPolicy
+
+| Field             | Type                                      | Description                                                                                                                                                                                                                                                                                             |
+| ----------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`         | string                                    | `allow` or `deny`. angos denies when it is omitted.                                                                                                                                                                                                                                                     |
+| `rules`           | [string]                                  | CEL expressions that decide the opposite of `default`.                                                                                                                                                                                                                                                  |
+| `serviceAccounts` | [[ServiceAccountRef](#serviceaccountref)] | Service accounts of this cluster that may pull, with the token a [CredentialProvider](credential-provider.md) presents. Each becomes a [rule](rendered-configuration.md#service-account-rules). Needs the Registry's [`kubernetesOidc`](registry.md#kubernetesoidc) and a `default` other than `allow`. |
+
+### ServiceAccountRef
+
+| Field       | Type   | Description                                                               |
+| ----------- | ------ | ------------------------------------------------------------------------- |
+| `namespace` | string | Required.                                                                 |
+| `name`      | string | One service account. Every service account of the namespace when omitted. |
+
 ### Policy
+
+The type of `scan` and `index`.
 
 | Field     | Type     | Description                                            |
 | --------- | -------- | ------------------------------------------------------ |
@@ -76,6 +93,9 @@ scanner read:
 ```
 identity.username == 'angos-scanner' && request.action in ['get-manifest', 'get-blob']
 ```
+
+Each entry of `accessPolicy.serviceAccounts` also becomes a rule, ahead of
+`rules`: see [Service Account Rules](rendered-configuration.md#service-account-rules).
 
 ## Status
 

@@ -44,18 +44,20 @@ kubectl -n registry get registry angos -o jsonpath='{.status.conditions[?(@.type
 
 ## Step 2: Grant Service Accounts
 
-The token's `sub` claim is `system:serviceaccount:<namespace>:<name>`:
+List them in the Repository's access policy, which must default to `deny`:
 
 ```yaml
 spec:
   accessPolicy:
     default: deny
-    rules:
-      - >-
-        identity.oidc != null && identity.oidc.provider_name == 'kube' &&
-        identity.oidc.claims['sub'].startsWith('system:serviceaccount:production:') &&
-        request.action in ['get-manifest', 'get-blob']
+    serviceAccounts:
+      - namespace: production          # every service account of production
+      - namespace: staging
+        name: app                      # only staging's app
 ```
+
+Each entry becomes a rule that lets its service accounts pull, and only pull.
+See [what it renders](../reference/rendered-configuration.md#service-account-rules).
 
 The global policy must also let OIDC identities through `get-api-version` and
 `get-token`, and defer to the repository with `has_repository_policy()`.

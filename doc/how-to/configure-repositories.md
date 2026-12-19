@@ -45,7 +45,8 @@ newer one reports `Conflict`.
 
 ## Decide Who May Do What
 
-Rules are CEL. A few common ones:
+Rules are CEL, and `serviceAccounts` writes the rule for this cluster's pods. A
+few common grants:
 
 ```yaml
 accessPolicy:
@@ -55,11 +56,9 @@ accessPolicy:
     - "identity.username == 'ci'"
     # A GitHub Actions workflow of one repository, through an auth.oidc provider in spec.config
     - "identity.oidc != null && identity.oidc.claims['repository'] == 'example-org/app'"
-    # Pods of the production namespace, pulling only
-    - >-
-      identity.oidc != null && identity.oidc.provider_name == 'kube' &&
-      identity.oidc.claims['sub'].startsWith('system:serviceaccount:production:') &&
-      request.action in ['get-manifest', 'get-blob']
+  # Pods of the production namespace, pulling only, with the Registry's kubernetesOidc
+  serviceAccounts:
+    - namespace: production
 ```
 
 See the [CEL expressions reference](https://github.com/project-angos/angos/blob/main/doc/reference/cel-expressions.md)

@@ -16,10 +16,10 @@ spec:
     rules:
       - "identity.username == 'admin'"
       - "identity.oidc != null && identity.oidc.claims['repository'] == 'example-org/app'"
-      - >-
-        identity.oidc != null && identity.oidc.provider_name == 'kube' &&
-        identity.oidc.claims['sub'].startsWith('system:serviceaccount:production:') &&
-        request.action in ['get-manifest', 'get-blob']
+    # Pulls by every service account of production, with the token a
+    # CredentialProvider presents.
+    serviceAccounts:
+      - namespace: production
   retentionPolicy:
     rules: ["image.tag != null && image.pushed_at > now() - days(30)"]
   scan:

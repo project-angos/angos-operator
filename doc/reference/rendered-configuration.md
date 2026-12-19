@@ -79,6 +79,23 @@ agree:
 
 The second applies to Repositories and to repositories written in `spec.config`.
 
+## Service Account Rules
+
+Each entry of a Repository's `accessPolicy.serviceAccounts` becomes one rule,
+ahead of the Repository's own `rules`. A rule that fails to evaluate ends
+evaluation with a deny; these never fail, so a faulty rule of yours cannot
+block them. `<provider>` is the Registry's `kubernetesOidc.providerName`,
+`kube` by default.
+
+| Entry                  | Rule                                                                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `namespace` and `name` | `identity.oidc != null && identity.oidc.provider_name == "<provider>" && identity.oidc.claims["sub"] == "system:serviceaccount:<namespace>:<name>" && request.action in ["get-manifest", "get-blob"]` |
+| `namespace` only       | The same, with `identity.oidc.claims["sub"].startsWith("system:serviceaccount:<namespace>:")`                                                                                                         |
+
+The operator quotes values as CEL string literals, so no namespace or name can
+change a rule. The provider check keeps out tokens of other clusters, whose `sub` has the
+same form.
+
 ## Credential References
 
 A value of the form `{ from_secret = "NAME", key = "KEY" }`, a table with
@@ -127,6 +144,8 @@ A failure refuses that document, which reports `Invalid`.
   `skip`; `index.default` is `index` or `skip`; `retention_policy` has no
   `default`. Globally and per repository.
 - Every policy rule is non-empty and parses as CEL.
+- A Repository with `accessPolicy.serviceAccounts` belongs to a Registry with
+  `kubernetesOidc`, and its `accessPolicy.default` is not `allow`.
 - A `scan` or `index` policy sets `default` or `rules`, except `global.scan`.
 - No `scan` or `index` rule reads `last_pulled_at` or `top_pulled` unless
   `global.update_pull_time` is `true`.
