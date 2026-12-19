@@ -231,6 +231,8 @@ for arch in amd64 arm64; do
 done
 # Something to install even on a rerun, so the installer must restart the kubelet.
 docker exec "$node" rm -f /etc/kubernetes/angos-credential-provider.yaml
+# A CredentialProvider left by a failed run would report its install as current.
+k delete credentialprovider angos --ignore-not-found --wait >/dev/null
 kubelet_run() { docker exec "$node" systemctl show --property=InvocationID --value kubelet; }
 before=$(kubelet_run)
 k apply -f - >/dev/null <<EOF
