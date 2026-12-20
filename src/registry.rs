@@ -19,12 +19,12 @@ use k8s_openapi::jiff::Timestamp;
 use kube::api::{
     Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams,
 };
-use kube::core::Selector;
+use kube::core::{PartialObjectMeta, Selector};
 use kube::runtime::controller::{Action, Controller};
 use kube::runtime::events::{self, EventType, Recorder};
 use kube::runtime::finalizer::{Event, finalizer};
 use kube::runtime::reflector::ObjectRef;
-use kube::runtime::{PredicateConfig, predicates, watcher};
+use kube::runtime::{PredicateConfig, predicates, reflector, watcher};
 use kube::{Client, Resource, ResourceExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -40,7 +40,7 @@ use crate::render::{self, Claim, Known};
 use crate::workloads::{self, CLAIMS_ANNOTATION, MANAGER};
 
 const FINALIZER: &str = "angos.dev/cleanup";
-/// Also bounds how long a rotated `passwordSecret` takes to apply.
+/// A backstop for what no watch reports, such as a new service-account issuer.
 const RESYNC: Duration = Duration::from_secs(300);
 /// Well under the 1 MiB a ConfigMap holds. RepositoryBindings of other
 /// namespaces add to a Repository's document, so one too large is refused
@@ -77,6 +77,15 @@ pub async fn run(context: Arc<Context>) {
     .applied_objects()
     .predicate_filter(predicates::labels, PredicateConfig::default())
     .filter_map(|namespace| future::ready(namespace.ok().map(drop)));
+    let (identities, writer) = reflector::store();
+    let identity_events = reflector(
+        writer,
+        watcher(
+            Api::<Identity>::all(client.clone()),
+            watcher::Config::default(),
+        ),
+    )
+    .touched_objects();
     Controller::new(
         Api::<Registry>::all(client.clone()),
         watcher::Config::default(),
@@ -92,10 +101,14 @@ pub async fn run(context: Arc<Context>) {
         watcher::Config::default(),
         move |repository| parent(&repository.spec.registry, repository.namespace()),
     )
+    .watches_stream(identity_events, move |identity| {
+        parent(&identity.spec.registry, identity.namespace())
+    })
+    // Metadata only: the watch never receives a Secret's data.
     .watches(
-        Api::<Identity>::all(client.clone()),
+        Api::<PartialObjectMeta<Secret>>::all(client.clone()),
         watcher::Config::default(),
-        move |identity| parent(&identity.spec.registry, identity.namespace()),
+        move |secret| password_readers(&identities.state(), &secret),
     )
     .watches(
         Api::<RepositoryBinding>::all(client.clone()),
@@ -822,7 +835,7 @@ async fn identity_password(
             )),
         });
     }
-    let name = format!("{}-credentials", identity.name_any());
+    let name = password_secret(identity);
     let password = read_secret(secrets, &name)
         .await?
         .and_then(|(mut data, _)| data.remove("password"))
@@ -868,6 +881,33 @@ async fn identity_password(
         version,
         secret: name,
     }))
+}
+
+/// The Secret an identity's password is read from: its `passwordSecret`, or
+/// the one generated for it.
+fn password_secret(identity: &Identity) -> String {
+    match &identity.spec.password_secret {
+        Some(reference) => reference.name.clone(),
+        None => format!("{}-credentials", identity.name_any()),
+    }
+}
+
+/// The Registries with an identity whose password `secret` holds. angos
+/// follows every other Secret a configuration references by itself.
+fn password_readers(
+    identities: &[Arc<Identity>],
+    secret: &PartialObjectMeta<Secret>,
+) -> Vec<ObjectRef<Registry>> {
+    identities
+        .iter()
+        .filter(|identity| {
+            identity.namespace() == secret.namespace()
+                && password_secret(identity) == secret.name_any()
+        })
+        .filter_map(|identity| {
+            Some(ObjectRef::new(&identity.spec.registry).within(&identity.namespace()?))
+        })
+        .collect()
 }
 
 /// Hosts a generated pull secret signs in to: the public names and the Service.
@@ -1164,6 +1204,7 @@ fn transitions(previous: Option<&Value>, status: &Value) -> Vec<events::Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crd::{IdentitySpec, SecretKeyRef};
 
     #[test]
     fn an_event_is_recorded_only_when_a_condition_changes_status_or_reason() {
@@ -1190,5 +1231,49 @@ mod tests {
         let events = transitions(Some(&failed), &installed);
         assert_eq!(events[0].type_, EventType::Normal);
         assert_eq!(events[0].note.as_deref(), Some("installed on 3 of 3 nodes"));
+    }
+
+    #[test]
+    fn a_secret_triggers_the_registries_of_the_identities_it_holds_passwords_for() {
+        use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+        use kube::core::PartialObjectMetaExt;
+        let identity = |namespace: &str, name: &str, registry: &str, secret: Option<&str>| {
+            let mut identity = Identity::new(
+                name,
+                IdentitySpec {
+                    registry: registry.into(),
+                    username: None,
+                    password_secret: secret.map(|secret| SecretKeyRef {
+                        name: secret.into(),
+                        key: "password".into(),
+                    }),
+                },
+            );
+            identity.metadata.namespace = Some(namespace.into());
+            Arc::new(identity)
+        };
+        let identities = [
+            identity("a", "ci", "one", Some("shared")),
+            identity("a", "bot", "two", Some("shared")),
+            identity("a", "gen", "one", None),
+            identity("b", "ci", "three", Some("shared")),
+        ];
+        let readers = |namespace: &str, name: &str| {
+            let secret = ObjectMeta {
+                name: Some(name.into()),
+                namespace: Some(namespace.into()),
+                ..ObjectMeta::default()
+            }
+            .into_request_partial::<Secret>();
+            password_readers(&identities, &secret)
+        };
+        let registry = |name: &str, namespace: &str| ObjectRef::new(name).within(namespace);
+        assert_eq!(
+            readers("a", "shared"),
+            [registry("one", "a"), registry("two", "a")]
+        );
+        assert_eq!(readers("a", "gen-credentials"), [registry("one", "a")]);
+        assert_eq!(readers("b", "gen-credentials"), []);
+        assert_eq!(readers("a", "ci-credentials"), []);
     }
 }

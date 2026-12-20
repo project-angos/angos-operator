@@ -694,8 +694,8 @@ pub struct IdentitySpec {
     /// OIDC provider names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    /// The plain password, hashed by the operator; checked for rotation at
-    /// each resync. Omit it to have one generated.
+    /// The plain password, hashed by the operator again whenever the Secret
+    /// changes. Omit it to have one generated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_secret: Option<SecretKeyRef>,
 }

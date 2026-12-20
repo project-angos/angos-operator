@@ -2119,7 +2119,7 @@
                 "description": "A password identity, `[auth.identity.<metadata.name>]`, of a Registry in\nthe same namespace. Without `passwordSecret` the operator generates a\npassword into the kubernetes.io/dockerconfigjson Secret `<name>-credentials`;\neither way it hashes it with Argon2id for angos.",
                 "properties": {
                   "passwordSecret": {
-                    "description": "The plain password, hashed by the operator; checked for rotation at\neach resync. Omit it to have one generated.",
+                    "description": "The plain password, hashed by the operator again whenever the Secret\nchanges. Omit it to have one generated.",
                     "nullable": true,
                     "properties": {
                       "key": {

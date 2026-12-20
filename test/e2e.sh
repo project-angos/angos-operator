@@ -226,10 +226,18 @@ spec:
 EOF
 eventually 60 "a password from a Secret signs in" login_is ext:first-password 200
 kn patch secret ext-password --type merge -p '{"stringData":{"password":"second-password"}}' >/dev/null
-# A rotation is read at the next resync; touching the Identity brings it forward.
-kn annotate identity ext rotated="$(date +%s)" --overwrite >/dev/null
-eventually 60 "the rotated password signs in" login_is ext:second-password 200
+# Well before the five-minute resync: a change to the Secret triggers a pass.
+eventually 30 "the rotated password signs in" login_is ext:second-password 200
 login_is ext:first-password 401 || fail "the old password is still accepted"
+late=$(secret_value late-credentials password)
+kn delete secret late-credentials >/dev/null
+replaced() {
+  local password
+  password=$(secret_value late-credentials password 2>/dev/null)
+  [[ $password && $password != "$late" ]] && login_is "late:$password" 200
+}
+eventually 30 "a deleted generated password is replaced" replaced
+login_is "late:$late" 401 || fail "the deleted password is still accepted"
 
 echo "=== Workers and maintenance"
 kn rollout status deploy/angos-worker-jobs --timeout=60s >/dev/null
