@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the operator on kind against a real angos and checks what it promises:
 # generated identities sign in, a push pulls back, a conflicting or invalid
-# Repository is refused without holding up anyone else's change, a rotated
+# Repository is refused without holding up anyone else's change, a spec the
+# CRD's validation rules forbid is rejected at apply time, a rotated
 # password applies, every change reloads in place, the kubelet credential
 # provider lets a pod pull with its own token, a RepositoryBinding grants
 # pulls only from the namespaces its Repository selects, and deleting the
@@ -190,6 +191,22 @@ eventually 60 "the broken Repository reports Invalid" reason_is repository/broke
 eventually 60 "the late Identity is rendered" reason_is identity/late Rendered
 eventually 30 "an identity added beside the broken Repository signs in" \
   login_is "late:$(secret_value late-credentials password)" 200
+
+echo "=== A spec the CRD's rules forbid is rejected at apply time"
+kn apply -f - >/dev/null 2>"$work/rejected.log" <<'EOF' && fail "an allow default beside serviceAccounts was accepted"
+apiVersion: angos.dev/v1alpha1
+kind: Repository
+metadata:
+  name: rejected
+spec:
+  registry: angos
+  accessPolicy:
+    default: allow
+    serviceAccounts: [{ namespace: apps }]
+EOF
+grep -q 'spec.accessPolicy: Invalid value: .*need a deny default' "$work/rejected.log" \
+  || fail "the rejection does not give the rule's message: $(cat "$work/rejected.log")"
+echo "ok: an allow default beside serviceAccounts is rejected at apply time"
 
 echo "=== A rotated password applies"
 kn create secret generic ext-password --from-literal=password=first-password >/dev/null

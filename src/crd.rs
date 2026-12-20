@@ -6,17 +6,17 @@ use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::{Affinity, ResourceRequirements, Toleration};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, LabelSelector};
-use kube::CustomResource;
+use kube::{CustomResource, KubeSchema};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// An angos registry: its server Deployment and Service, and, as configured,
 /// its storage volume, job workers, scanner service and maintenance CronJobs.
 /// The configuration is rendered into ConfigMaps labelled
 /// `angos.dev/config=<name>`, which angos merges with `configmap-selector:`
 /// and reloads in place.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
 #[kube(
     group = "angos.dev",
     version = "v1alpha1",
@@ -41,6 +41,12 @@ use serde_json::Value;
         type_ = "date",
         json_path = ".metadata.creationTimestamp"
     )
+)]
+#[x_kube(
+    validation = Rule::new("!has(self.scanner) || !has(self.tls) || !has(self.tls.clientAuth) || self.tls.clientAuth != 'required'")
+        .message("the scanner cannot present a client certificate; tls.clientAuth required excludes a scanner"),
+    validation = Rule::new("!has(self.scanner) || !has(self.tls) || has(self.scanner.registryUrl) || has(self.hostnames) && size(self.hostnames) > 0")
+        .message("under TLS the scanner pulls by host name; set hostnames or scanner.registryUrl")
 )]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrySpec {
@@ -103,6 +109,15 @@ fn free_form(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "type": "object", "x-kubernetes-preserve-unknown-fields": true })
 }
 
+/// Restricts the `default` of a scan or index policy to `values`.
+fn defaults(values: [&'static str; 2]) -> impl FnMut(&mut Schema) {
+    move |schema| {
+        schema
+            .pointer_mut("/properties/default")
+            .expect("a policy has a default")["enum"] = json!(values);
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PodSettings {
@@ -137,7 +152,8 @@ pub struct ServiceSettings {
 }
 
 /// Exactly one of `fs` and `s3`.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
+#[x_kube(validation = Rule::new("has(self.fs) != has(self.s3)").message("set exactly one of fs and s3"))]
 #[serde(rename_all = "camelCase")]
 pub struct Storage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,7 +191,9 @@ pub struct S3Storage {
     pub credentials_secret: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
+#[x_kube(validation = Rule::new("!has(self.clientAuth) || self.clientAuth != 'required' || has(self.clientCa)")
+    .message("clientAuth required needs clientCa"))]
 #[serde(rename_all = "camelCase")]
 pub struct Tls {
     /// A kubernetes.io/tls Secret, such as one cert-manager renews.
@@ -195,7 +213,9 @@ pub enum ClientAuth {
 }
 
 /// A key of a Secret or of a ConfigMap; set exactly one of the two names.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
+#[x_kube(validation = Rule::new("has(self.secret) != has(self.configMap)")
+    .message("set exactly one of secret and configMap"))]
 #[serde(rename_all = "camelCase")]
 pub struct KeyRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -393,7 +413,7 @@ pub struct RegistryStatus {
 /// A `[repository."<name>"]` section of a Registry in the same namespace.
 /// A repository whose name overlaps another one's, or which fails
 /// validation, keeps its previously rendered configuration and reports why.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
 #[kube(
     group = "angos.dev",
     version = "v1alpha1",
@@ -427,6 +447,8 @@ pub struct RepositorySpec {
     /// The repository key, a namespace prefix such as team/app. Defaults to
     /// metadata.name. Must not overlap another repository's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[x_kube(validation = Rule::new("self != '' && !self.startsWith('/') && !self.endsWith('/')")
+        .message("must not be empty, nor start or end with /"))]
     pub name: Option<String>,
     /// Registry namespace a pull-through repository mirrors, such as
     /// docker.io, as clients name it in `?ns=`.
@@ -450,9 +472,11 @@ pub struct RepositorySpec {
     pub retention_policy: Option<RetentionPolicy>,
     /// default scan or skip. Requires a scanner or `global.scan`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = defaults(["scan", "skip"]))]
     pub scan: Option<Policy>,
     /// default index or skip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = defaults(["index", "skip"]))]
     pub index: Option<Policy>,
     /// An `auth.webhook` name of the Registry's config; empty disables the global one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -493,6 +517,7 @@ pub struct Downstream {
     pub endpoint: Endpoint,
     /// event+reconcile (default), event-only or reconcile-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["event+reconcile", "event-only", "reconcile-only"]))]
     pub mode: Option<String>,
     /// Regex patterns; only matching namespaces replicate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -505,7 +530,9 @@ pub struct Downstream {
     pub prune: Option<bool>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
+#[x_kube(validation = Rule::new("has(self.default) || has(self.rules) && size(self.rules) > 0")
+    .message("set default or rules"))]
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -514,10 +541,13 @@ pub struct Policy {
     pub rules: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, KubeSchema)]
+#[x_kube(validation = Rule::new("!has(self.default) || self.default != 'allow' || !has(self.bindingNamespaceSelector) && (!has(self.serviceAccounts) || size(self.serviceAccounts) == 0)")
+    .message("serviceAccounts and bindingNamespaceSelector need a deny default: under allow, a matching rule denies"))]
 #[serde(rename_all = "camelCase")]
 pub struct AccessPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["allow", "deny"]))]
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
@@ -765,4 +795,65 @@ pub struct CredentialProviderStatus {
     /// installed and of the boot it was installed in.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub installed: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cel::{Context, Program};
+    use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+
+    /// How many of the rules at `pointer` under a CRD's `spec` schema `value`
+    /// breaks, evaluated as the API server would.
+    fn broken(crd: CustomResourceDefinition, pointer: &str, value: Value) -> usize {
+        let crd = serde_json::to_value(crd).unwrap();
+        let spec = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"];
+        let rules = spec
+            .pointer(&format!("{pointer}/x-kubernetes-validations"))
+            .and_then(Value::as_array)
+            .unwrap();
+        let mut context = Context::default();
+        context.add_variable("self", value).unwrap();
+        rules
+            .iter()
+            .filter(|rule| {
+                let program = Program::compile(rule["rule"].as_str().unwrap()).unwrap();
+                program.execute(&context).unwrap() == false.into()
+            })
+            .count()
+    }
+
+    #[test]
+    fn schema_rules_refuse_what_the_reconcile_refuses() {
+        use kube::CustomResourceExt;
+
+        let registry = |pointer: &str, value| broken(Registry::crd(), pointer, value);
+        let repository = |pointer: &str, value| broken(Repository::crd(), pointer, value);
+        let scanner = json!({ "engine": "grype" });
+        assert_eq!(registry("/properties/storage", json!({})), 1);
+        assert_eq!(
+            registry("/properties/storage", json!({ "fs": {}, "s3": {} })),
+            1
+        );
+        assert_eq!(
+            registry("/properties/tls/properties/clientCa", json!({ "key": "k" })),
+            1
+        );
+        assert_eq!(
+            registry("/properties/tls", json!({ "clientAuth": "required" })),
+            1
+        );
+        let mtls =
+            json!({ "hostnames": [], "tls": { "clientAuth": "required" }, "scanner": scanner });
+        assert_eq!(registry("", mtls), 2);
+        let named = json!({ "hostnames": ["h"], "tls": {}, "scanner": scanner });
+        assert_eq!(registry("", named), 0);
+
+        assert_eq!(repository("/properties/name", json!("team/")), 1);
+        let selector = json!({ "default": "allow", "bindingNamespaceSelector": {} });
+        assert_eq!(repository("/properties/accessPolicy", selector), 1);
+        let none = json!({ "default": "allow", "serviceAccounts": [] });
+        assert_eq!(repository("/properties/accessPolicy", none), 0);
+        assert_eq!(repository("/properties/scan", json!({ "rules": [] })), 1);
+    }
 }

@@ -1215,7 +1215,13 @@
                         "type": "object"
                       }
                     },
-                    "type": "object"
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "set exactly one of fs and s3",
+                        "rule": "has(self.fs) != has(self.s3)"
+                      }
+                    ]
                   },
                   "tls": {
                     "description": "TLS terminated by angos itself, from a kubernetes.io/tls Secret that\nreloads in place when it is renewed.",
@@ -1249,7 +1255,13 @@
                         "required": [
                           "key"
                         ],
-                        "type": "object"
+                        "type": "object",
+                        "x-kubernetes-validations": [
+                          {
+                            "message": "set exactly one of secret and configMap",
+                            "rule": "has(self.secret) != has(self.configMap)"
+                          }
+                        ]
                       },
                       "secretName": {
                         "description": "A kubernetes.io/tls Secret, such as one cert-manager renews.",
@@ -1259,7 +1271,13 @@
                     "required": [
                       "secretName"
                     ],
-                    "type": "object"
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "clientAuth required needs clientCa",
+                        "rule": "!has(self.clientAuth) || self.clientAuth != 'required' || has(self.clientCa)"
+                      }
+                    ]
                   },
                   "tokenService": {
                     "description": "Enables `[auth.token_service]`, with a generated signing key unless one is given.",
@@ -1418,7 +1436,17 @@
                     "type": "array"
                   }
                 },
-                "type": "object"
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "the scanner cannot present a client certificate; tls.clientAuth required excludes a scanner",
+                    "rule": "!has(self.scanner) || !has(self.tls) || !has(self.tls.clientAuth) || self.tls.clientAuth != 'required'"
+                  },
+                  {
+                    "message": "under TLS the scanner pulls by host name; set hostnames or scanner.registryUrl",
+                    "rule": "!has(self.scanner) || !has(self.tls) || has(self.scanner.registryUrl) || has(self.hostnames) && size(self.hostnames) > 0"
+                  }
+                ]
               },
               "status": {
                 "nullable": true,
@@ -1619,6 +1647,10 @@
                         "type": "object"
                       },
                       "default": {
+                        "enum": [
+                          "allow",
+                          "deny"
+                        ],
                         "nullable": true,
                         "type": "string"
                       },
@@ -1649,7 +1681,13 @@
                         "type": "array"
                       }
                     },
-                    "type": "object"
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "serviceAccounts and bindingNamespaceSelector need a deny default: under allow, a matching rule denies",
+                        "rule": "!has(self.default) || self.default != 'allow' || !has(self.bindingNamespaceSelector) && (!has(self.serviceAccounts) || size(self.serviceAccounts) == 0)"
+                      }
+                    ]
                   },
                   "authorizationWebhook": {
                     "description": "An `auth.webhook` name of the Registry's config; empty disables the global one.",
@@ -1679,7 +1717,13 @@
                           "required": [
                             "key"
                           ],
-                          "type": "object"
+                          "type": "object",
+                          "x-kubernetes-validations": [
+                            {
+                              "message": "set exactly one of secret and configMap",
+                              "rule": "has(self.secret) != has(self.configMap)"
+                            }
+                          ]
                         },
                         "clientCertificateSecret": {
                           "description": "kubernetes.io/tls Secret presented as a client certificate.",
@@ -1712,6 +1756,11 @@
                         },
                         "mode": {
                           "description": "event+reconcile (default), event-only or reconcile-only.",
+                          "enum": [
+                            "event+reconcile",
+                            "event-only",
+                            "reconcile-only"
+                          ],
                           "nullable": true,
                           "type": "string"
                         },
@@ -1772,6 +1821,10 @@
                     "nullable": true,
                     "properties": {
                       "default": {
+                        "enum": [
+                          "index",
+                          "skip"
+                        ],
                         "nullable": true,
                         "type": "string"
                       },
@@ -1782,12 +1835,24 @@
                         "type": "array"
                       }
                     },
-                    "type": "object"
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "set default or rules",
+                        "rule": "has(self.default) || has(self.rules) && size(self.rules) > 0"
+                      }
+                    ]
                   },
                   "name": {
                     "description": "The repository key, a namespace prefix such as team/app. Defaults to\nmetadata.name. Must not overlap another repository's.",
                     "nullable": true,
-                    "type": "string"
+                    "type": "string",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "must not be empty, nor start or end with /",
+                        "rule": "self != '' && !self.startsWith('/') && !self.endsWith('/')"
+                      }
+                    ]
                   },
                   "registry": {
                     "description": "Name of the Registry in this namespace.",
@@ -1810,6 +1875,10 @@
                     "nullable": true,
                     "properties": {
                       "default": {
+                        "enum": [
+                          "scan",
+                          "skip"
+                        ],
                         "nullable": true,
                         "type": "string"
                       },
@@ -1820,7 +1889,13 @@
                         "type": "array"
                       }
                     },
-                    "type": "object"
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "set default or rules",
+                        "rule": "has(self.default) || has(self.rules) && size(self.rules) > 0"
+                      }
+                    ]
                   },
                   "upstreamNamespace": {
                     "description": "Registry namespace a pull-through repository mirrors, such as\ndocker.io, as clients name it in `?ns=`.",
@@ -1850,7 +1925,13 @@
                           "required": [
                             "key"
                           ],
-                          "type": "object"
+                          "type": "object",
+                          "x-kubernetes-validations": [
+                            {
+                              "message": "set exactly one of secret and configMap",
+                              "rule": "has(self.secret) != has(self.configMap)"
+                            }
+                          ]
                         },
                         "clientCertificateSecret": {
                           "description": "kubernetes.io/tls Secret presented as a client certificate.",
