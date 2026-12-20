@@ -168,6 +168,11 @@ spec:
   name: team/app
 EOF
 eventually 60 "the overlapping Repository reports Conflict" reason_is repository/team-app Conflict
+warned() {
+  kn get events -o name --field-selector \
+    "involvedObject.kind=$1,involvedObject.name=$2,reason=$3,type=Warning,reportingComponent=angos-operator" | grep -q .
+}
+eventually 30 "the Conflict is recorded as a Warning Event" warned Repository team-app Conflict
 
 echo "=== An invalid Repository holds up no one else"
 kn apply -f - >/dev/null <<'EOF'

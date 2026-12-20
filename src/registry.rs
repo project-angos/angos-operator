@@ -21,6 +21,7 @@ use kube::api::{
 };
 use kube::core::Selector;
 use kube::runtime::controller::{Action, Controller};
+use kube::runtime::events::{self, EventType, Recorder};
 use kube::runtime::finalizer::{Event, finalizer};
 use kube::runtime::reflector::ObjectRef;
 use kube::runtime::{PredicateConfig, predicates, watcher};
@@ -1084,7 +1085,8 @@ fn child_status(
     }
 }
 
-/// Writes a status only when it changed, so writing it triggers no new pass.
+/// Writes a status only when it changed, so writing it triggers no new pass,
+/// then records an Event for each condition that changed.
 pub async fn patch_status<K, S>(
     api: &Api<K>,
     object: &K,
@@ -1096,11 +1098,8 @@ where
     S: Serialize,
 {
     let status = serde_json::to_value(status).map_err(kube::Error::SerdeError)?;
-    if previous
-        .and_then(|previous| serde_json::to_value(previous).ok())
-        .as_ref()
-        == Some(&status)
-    {
+    let previous = previous.and_then(|previous| serde_json::to_value(previous).ok());
+    if previous.as_ref() == Some(&status) {
         return Ok(());
     }
     // An apply, not a merge patch: it also drops the fields left out, as an
@@ -1113,5 +1112,83 @@ where
         ),
     )
     .await?;
+    let events = transitions(previous.as_ref(), &status);
+    let recorder = Recorder::new(api.clone().into_client(), MANAGER.into());
+    for event in &events {
+        // The status is written: failing the pass would not bring the Event back.
+        if let Err(error) = recorder.publish(event, &object.object_ref(&())).await {
+            warn!(object = %object.name_any(), %error, "recording an event failed");
+        }
+    }
     Ok(())
+}
+
+/// An Event for each condition of `status` whose status or reason differs
+/// from `previous`: a Warning when it is False, Normal when True.
+fn transitions(previous: Option<&Value>, status: &Value) -> Vec<events::Event> {
+    let conditions = |status: Option<&Value>| -> Vec<Condition> {
+        status
+            .and_then(|status| status.get("conditions"))
+            .and_then(|conditions| serde_json::from_value(conditions.clone()).ok())
+            .unwrap_or_default()
+    };
+    let before = conditions(previous);
+    conditions(Some(status))
+        .into_iter()
+        .filter(|condition| {
+            !before.iter().any(|old| {
+                old.type_ == condition.type_
+                    && old.status == condition.status
+                    && old.reason == condition.reason
+            })
+        })
+        .map(|condition| {
+            let mut note = condition.message;
+            // The API server refuses a note over 1 kB.
+            note.truncate(note.floor_char_boundary(1024));
+            events::Event {
+                type_: if condition.status == "True" {
+                    EventType::Normal
+                } else {
+                    EventType::Warning
+                },
+                reason: condition.reason,
+                note: Some(note),
+                action: condition.type_,
+                secondary: None,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_is_recorded_only_when_a_condition_changes_status_or_reason() {
+        let status = |ok, reason, message: &str| {
+            let ready = condition(&[], "Ready", ok, reason, message.to_string(), None);
+            json!({ "conditions": [ready] })
+        };
+        let installing = status(false, "Installing", "installed on 1 of 3 nodes");
+        let events = transitions(None, &installing);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].type_, EventType::Warning);
+        assert_eq!(events[0].action, "Ready");
+        assert_eq!(events[0].reason, "Installing");
+
+        let progress = status(false, "Installing", "installed on 2 of 3 nodes");
+        assert!(transitions(Some(&installing), &progress).is_empty());
+
+        let failed = status(false, "InstallFailed", &"é".repeat(1000));
+        let events = transitions(Some(&progress), &failed);
+        assert_eq!(events[0].type_, EventType::Warning);
+        assert_eq!(events[0].note.as_ref().map(String::len), Some(1024));
+
+        let installed = status(true, "Installed", "installed on 3 of 3 nodes");
+        let events = transitions(Some(&failed), &installed);
+        assert_eq!(events[0].type_, EventType::Normal);
+        assert_eq!(events[0].note.as_deref(), Some("installed on 3 of 3 nodes"));
+    }
 }
