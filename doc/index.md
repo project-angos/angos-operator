@@ -59,7 +59,7 @@ Start here if you are new to the operator.
 - [CredentialProvider](reference/credential-provider.md)
 - [Rendered Configuration](reference/rendered-configuration.md): precedence, owned keys, validation, claims, restarts
 - [Generated Objects](reference/generated-objects.md): every object the operator creates, and when it goes
-- [Operator](reference/operator.md): commands, environment, permissions, requirements
+- [Operator](reference/operator.md): commands, environment, permissions, events, requirements
 
 ## Explanation
 

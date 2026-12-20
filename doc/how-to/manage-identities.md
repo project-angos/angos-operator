@@ -104,24 +104,21 @@ The copy does not follow a rotation.
 
 ## Rotate a Password
 
-A generated password: delete its Secret, and touch the Identity so the change
-applies at once rather than at the next resync:
+A generated password: delete its Secret, and the operator generates a new one:
 
 ```bash
 kubectl -n registry delete secret ci-credentials
-kubectl -n registry annotate identity ci rotated-at="$(date +%s)" --overwrite
 ```
 
-Your own password: update the Secret, and touch the Identity the same way:
+Your own password: update the Secret:
 
 ```bash
 kubectl -n registry create secret generic replicator-password --from-literal=password='...' \
   --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n registry annotate identity replicator rotated-at="$(date +%s)" --overwrite
 ```
 
-Without the annotation, the new password applies within five minutes. The old
-one stops working as soon as the new hash is live.
+Either way, the new password applies within seconds, and the old one stops
+working as soon as the new hash is live.
 
 ## Check
 

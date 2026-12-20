@@ -97,10 +97,12 @@ spec:
 - **One bad resource does not block the rest.** angos refuses a merged configuration if any part
   of it is invalid, and then keeps the previous one for everybody. So the operator checks each
   document before it is written: CEL rules parse, regexes compile, policy defaults are valid,
-  webhook names exist, and a scan policy has a scanner. It also arbitrates the names each document
-  takes: repository prefixes (`team` overlaps `team/app`), mirrored namespaces, usernames, identity
-  tables and OIDC provider names. A refused resource keeps its last rendered version live and
-  reports `Invalid` or `Conflict` on its `Ready` condition. The other resources keep applying.
+  webhook names exist, and a scan policy has a scanner. The checks that need only the resource's
+  own fields are in the CRD schemas too, so `kubectl apply` rejects such a resource outright. The
+  operator also arbitrates the names each document takes: repository prefixes (`team` overlaps
+  `team/app`), mirrored namespaces, usernames, identity tables and OIDC provider names. A refused
+  resource keeps its last rendered version live and reports `Invalid` or `Conflict` on its `Ready`
+  condition. The other resources keep applying.
 - **Credentials are referenced, never copied.** The registry's Role grants `get/list/watch` on
   exactly the Secrets the rendered documents reference, including those in `spec.config`. It is
   updated before any document that needs it. The Role also grants read on every ConfigMap in the
@@ -160,9 +162,6 @@ Kubernetes 1.34 or later is needed, where `tokenAttributes` is beta and enabled 
 
 ## Limitations
 
-- A rotated `passwordSecret` applies at the next resync, within five minutes, or as soon as the
-  Identity changes.
-- The operator runs as a single replica, without leader election.
 - The operator checks what it can, but does not run `angos validate`, so angos remains the final
   judge: a rejected reload shows only in the registry's log, as `Failed to reload the
   configuration`, and angos keeps the previous configuration while it retries.
@@ -178,8 +177,8 @@ test/e2e.sh                      # kind, end to end, including a kubelet pull wi
 ANGOS_IMAGE=localhost/angos:dev test/e2e.sh   # against a local build of ../angos instead
 ```
 
-CI (`.github/workflows/ci.yaml`) runs the checks above and the kind e2e against the operator's default
-angos image, `ghcr.io/project-angos/angos:1.14.0`, on every push and pull request. Pushes to `main` and version tags then publish a signed
-multi-arch image to GHCR. A tag also creates a GitHub release carrying `deploy/crds.yaml` and
-`deploy/operator.yaml`, after checking that `Cargo.toml` and `deploy/operator.yaml` are at the
-tag's version.
+CI (`.github/workflows/ci.yaml`) runs the checks above and the kind e2e against the operator's
+default angos image, `ghcr.io/project-angos/angos:1.14.0`, on Kubernetes 1.34 and 1.35, on every
+push and pull request. Pushes to `main` and version tags then publish a signed multi-arch image to
+GHCR. A tag also creates a GitHub release carrying `deploy/crds.yaml` and `deploy/operator.yaml`,
+after checking that `Cargo.toml` and `deploy/operator.yaml` are at the tag's version.

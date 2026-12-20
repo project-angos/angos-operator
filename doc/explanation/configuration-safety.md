@@ -28,6 +28,13 @@ A document that fails is not written. Its resource reports `Invalid`, with every
 error and its path, on its own status, where its author will look. The other
 documents are written as usual.
 
+Mistakes that need nothing but the resource's own fields, such as an unknown
+policy default or two storage backends, are caught earlier still. The CRDs'
+schemas carry them, so the API server rejects the resource at
+`kubectl apply` and its author sees the error at once. The operator checks them
+again all the same: the rules cannot see into `spec.config`, and an object
+stored before its CRD had them may still break them.
+
 ## Arbitrate Names
 
 Some mistakes only show when two documents are put together. Two repositories

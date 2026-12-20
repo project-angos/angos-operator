@@ -41,8 +41,7 @@ new one generated.
 ### From a Secret
 
 With `passwordSecret`, the operator reads the password from that key. It never
-writes that Secret. A rotated value applies at the next resync, within five
-minutes, or as soon as the Identity changes.
+writes that Secret. A rotated value applies within seconds.
 
 ### What angos Reads
 
@@ -81,6 +80,9 @@ key = "identity-alice"
 
 On `Invalid` or `Conflict`, an identity that was rendered before keeps that
 version live.
+
+Each change of the condition's status or reason is also recorded as an
+[Event](operator.md#events) on the Identity.
 
 ## Example
 

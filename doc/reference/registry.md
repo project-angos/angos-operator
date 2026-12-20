@@ -254,6 +254,24 @@ exactly the Secrets referenced.
 See [Rendered Configuration](rendered-configuration.md) for the precedence, the
 defaults and the owned keys.
 
+## Validation
+
+The CRD's schema carries these rules, so the API server rejects a Registry
+that breaks one at `kubectl apply`, with the field's path and the rule's
+message:
+
+| Field                   | Rule                                                                      |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `spec.storage`          | Sets exactly one of `fs` and `s3`.                                        |
+| `spec.tls`              | `clientAuth: required` comes with `clientCa`.                             |
+| Every [KeyRef](#keyref) | Names exactly one of `secret` and `configMap`.                            |
+| `spec`                  | `tls.clientAuth: required` does not come with a `scanner`.                |
+| `spec`                  | Under `tls`, a `scanner` comes with `hostnames` or `scanner.registryUrl`. |
+
+The operator checks the rest when it renders the Registry, and reports a
+failure as `Configured: False`: see
+[Validation](rendered-configuration.md#validation).
+
 ## Status
 
 | Field                | Type        | Description                                                                   |
@@ -275,6 +293,9 @@ defaults and the owned keys.
 | `Ready`      | `False` | `Unavailable` | No server replica is ready.                                                                                              |
 
 While `Configured` is `False`, `Ready` keeps its last value.
+
+Each change of a condition's status or reason is also recorded as an
+[Event](operator.md#events) on the Registry.
 
 ## Example
 

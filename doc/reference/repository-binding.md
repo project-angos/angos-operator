@@ -49,6 +49,9 @@ Registry has none. The selector is matched against the namespace's labels when
 the Registry is reconciled: labeling or unlabeling a namespace applies within
 seconds.
 
+Each change of the condition's status or reason is also recorded as an
+[Event](operator.md#events) on the RepositoryBinding.
+
 ## Example
 
 ```yaml

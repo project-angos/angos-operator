@@ -16,6 +16,29 @@ kubectl -n registry get repository team-app -o jsonpath='{.status.conditions[0].
 kubectl -n registry get registry angos -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'
 ```
 
+Each change of a condition's status or reason is also recorded as an Event, a
+`Warning` when the condition is `False`. Events show when a resource turned
+bad, and what it reported then:
+
+```bash
+kubectl -n registry describe repository team-app
+kubectl events -A --types=Warning
+```
+
+## `kubectl apply` Rejects a Resource
+
+The CRDs' schemas carry the checks that need only the resource's own fields,
+so the API server rejects a resource that fails one before the operator sees
+it:
+
+```
+The Repository "team-app" is invalid: spec.accessPolicy: Invalid value: serviceAccounts and bindingNamespaceSelector need a deny default: under allow, a matching rule denies
+```
+
+The path names the field and the message names the rule. See the validation
+rules of the [Registry](../reference/registry.md#validation) and the
+[Repository](../reference/repository.md#validation).
+
 ## A Registry Reports `Configured: False`
 
 Reason `Invalid`. The Registry's own configuration was refused, and the operator
@@ -32,6 +55,9 @@ it was. The message names the problem, such as:
 | `global.job_queue stops the server draining its queues; ...` | Add a worker pool, or remove `global.job_queue`.                                                             |
 | `spec.config: ... conflicts with ...`                        | A name in `spec.config`, such as a repository or identity, is taken by a Repository or Identity. Rename one. |
 | `... is not CEL: ...`                                        | Fix the rule at the path given.                                                                              |
+
+The CRD rejects the first four at `kubectl apply`; they show here only for a
+Registry stored before the CRD carried those rules.
 
 ## A Registry Reports `Ready: False`
 
@@ -84,11 +110,6 @@ The resource reports `Rendered`, but angos behaves as before.
    configuration, which the operator's checks did not catch. angos keeps the
    previous one, for every resource, until the cause is fixed. The log line says
    what it refused.
-3. A rotated `passwordSecret` applies at the next resync, within five minutes.
-   Touch the Identity to apply it at once:
-   ```bash
-   kubectl -n registry annotate identity replicator rotated-at="$(date +%s)" --overwrite
-   ```
 
 ## A Login Fails
 
@@ -143,8 +164,11 @@ node bootstrap write the binary and configuration itself. See
 
 ## Read the Operator's Log
 
+The replica holding the Lease `angos-operator` leads; the other only waits for
+it:
+
 ```bash
-kubectl -n angos-system logs deployment/angos-operator
+kubectl -n angos-system logs "$(kubectl -n angos-system get lease angos-operator -o jsonpath='{.spec.holderIdentity}')"
 ```
 
 Logs are JSON. Set `RUST_LOG=debug` on the Deployment for more. A failing

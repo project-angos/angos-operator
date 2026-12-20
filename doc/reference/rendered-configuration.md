@@ -123,18 +123,27 @@ The typed fields reference these keys:
 Before writing a document, the operator checks it for what would make angos
 refuse the merged configuration.
 
+The checks marked *(apply time)* are also in the CRDs' schemas, as validation
+rules and enums on a Registry's or a Repository's typed fields: the API server
+rejects an object that breaks one at `kubectl apply`, before the operator sees
+it. The [Registry](registry.md#validation) and
+[Repository](repository.md#validation) references list the rules. The operator
+runs them all the same: they do not reach into `spec.config`, and an object
+stored before its CRD carried them may still break them.
+
 ### Registry
 
 A failure refuses the Registry's whole pass: nothing is written.
 
 - `spec.config` is a table.
-- `storage` sets exactly one of `fs` and `s3`.
-- `tls.clientAuth: required` comes with `tls.clientCa`.
-- `tls.clientAuth: required` does not come with a `scanner`.
-- Every `KeyRef` names exactly one of `secret` and `configMap`.
+- `storage` sets exactly one of `fs` and `s3`. *(apply time)*
+- `tls.clientAuth: required` comes with `tls.clientCa`. *(apply time)*
+- `tls.clientAuth: required` does not come with a `scanner`. *(apply time)*
+- Every `KeyRef` names exactly one of `secret` and `configMap`. *(apply time)*
 - `kubernetesOidc` has an issuer: given, or discovered from the API server.
 - `global.job_queue` comes with at least one worker pool.
 - Under `tls`, a `scanner` has `hostnames` or `scanner.registryUrl`.
+  *(apply time)*
 - Every check of the next section, on `spec.config`.
 
 ### Every Document
@@ -142,21 +151,24 @@ A failure refuses the Registry's whole pass: nothing is written.
 A failure refuses that document, which reports `Invalid`.
 
 - A repository name is not empty and neither starts nor ends with `/`.
+  *(apply time)*
 - `access_policy.default` is `allow` or `deny`; `scan.default` is `scan` or
   `skip`; `index.default` is `index` or `skip`; `retention_policy` has no
-  `default`. Globally and per repository.
+  `default`. Globally and per repository. *(apply time)*
 - Every policy rule is non-empty and parses as CEL.
 - A Repository with `accessPolicy.serviceAccounts` or
   `bindingNamespaceSelector` belongs to a Registry with `kubernetesOidc`, its
-  `accessPolicy.default` is not `allow`, and its selector is a valid label
-  selector. Bindings play no part in these checks.
+  `accessPolicy.default` is not `allow` *(apply time)*, and its selector is a
+  valid label selector. Bindings play no part in these checks.
 - A `scan` or `index` policy sets `default` or `rules`, except `global.scan`.
+  *(apply time)*
 - No `scan` or `index` rule reads `last_pulled_at` or `top_pulled` unless
   `global.update_pull_time` is `true`.
 - A repository with a `scan` policy has a scanner or `global.scan`.
 - `immutable_tags_exclusions`, `downstream[].namespace_filter` and
   `event_webhook.<name>.repository_filter` patterns compile as regexes.
 - `downstream[].mode` is `event+reconcile`, `event-only` or `reconcile-only`.
+  *(apply time)*
 - Every name in `event_webhooks`, global or per repository, is an
   `event_webhook` of the Registry's document.
 - A repository's `authorization_webhook`, unless empty, is an `auth.webhook` of

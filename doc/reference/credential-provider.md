@@ -142,6 +142,10 @@ and their Jobs.
 | `False` | `NoNodes`       | No node is a target.                           |
 | `False` | `NoRegistries`  | No host to serve.                              |
 
+Each change of the condition's status or reason is also recorded as an
+[Event](operator.md#events) on the CredentialProvider, in the `default`
+namespace.
+
 ## Requirements
 
 - Kubernetes 1.34 or later, where `tokenAttributes` is beta and on by default.

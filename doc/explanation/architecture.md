@@ -37,6 +37,19 @@ One process runs two controllers. The Registry controller owns everything a
 registry needs. The CredentialProvider controller puts the kubelet plugin on
 nodes, and reads Registries only to learn which hosts it serves.
 
+## One Leader at a Time
+
+Two replicas run, but only one reconciles: the one holding a Lease, which it
+renews every 2 seconds. The other stands by, and takes the Lease once it has
+gone 15 seconds without renewal. Two replicas reconciling at once would race
+on the same objects, so a leader that cannot renew for 10 seconds exits rather
+than overlap its successor; it restarts as the standby.
+
+The standby costs a pod and a request every 2 seconds. In exchange, a rollout
+or the loss of the leader's node pauses reconciling for seconds, rather than
+until a new pod is scheduled and started. Either way the registries keep
+serving, since the operator is not in their request path.
+
 ## angos Configures Itself from Kubernetes
 
 The design rests on what angos 1.14 can do on its own. It reads its
@@ -72,10 +85,11 @@ reference, a scanner and its address, a worker pool and the job queue.
 ## One Pass Sees Everything
 
 Repositories and Identities are not reconciled one by one. Any change to one of
-them, to a RepositoryBinding naming the Registry, to a namespace's labels, or to
-the Registry itself, triggers a single pass over the Registry and all of its
-children. The pass needs that view: whether a repository name is free depends
-on every other repository, and a Repository's rules on the bindings it accepts.
+them, to a RepositoryBinding naming the Registry, to a namespace's labels, to
+the Secret an Identity's password is in, or to the Registry itself, triggers a
+single pass over the Registry and all of its children. The pass needs that
+view: whether a repository name is free depends on every other repository, and
+a Repository's rules on the bindings it accepts.
 
 A pass runs in a fixed order:
 
@@ -89,15 +103,22 @@ A pass runs in a fixed order:
 6. Write the accepted documents.
 7. Write the workloads: volume, server, workers, scanner, CronJobs.
 8. Delete what is no longer wanted.
-9. Report each resource's status, RepositoryBindings included.
+9. Report each resource's status, RepositoryBindings included, with an Event
+   for each condition that changed.
 
 The order matters. angos must never see a reference to a Secret it may not yet
 read, so the Role comes before the documents. A refused document's previous
 version is still counted in step 5, since angos still reads it.
 
 Each pass is complete in itself: it computes what should exist and makes the
-cluster match. A pass also runs every five minutes, which is how a rotated
-password in a Secret the operator does not own is noticed.
+cluster match. A pass also runs every five minutes, as a backstop for anything
+no watch reports.
+
+Of the Secrets the operator does not write for a Registry, it reads only those
+holding an Identity's password, to hash it. It watches every Secret's metadata,
+never its data, and a change to one holding a password runs a pass for that
+Identity's Registry. angos follows every other Secret the configuration
+references by itself.
 
 ## Restarts Only When angos Needs One
 

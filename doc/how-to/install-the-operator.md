@@ -22,8 +22,9 @@ kubectl -n angos-system rollout status deployment/angos-operator
 ```
 
 The operator runs in the namespace `angos-system`. To use another one, edit the
-Namespace, the ServiceAccount's and the Deployment's namespaces, and the
-subjects of both ClusterRoleBindings in `operator.yaml` before applying it.
+Namespace, the namespaces of the ServiceAccount, the Role, the RoleBinding and
+the Deployment, and the subjects of the RoleBinding and both
+ClusterRoleBindings in `operator.yaml` before applying it.
 
 ### Verify the Image
 
@@ -58,14 +59,49 @@ same image.
 
 ## Check It Runs
 
+Two replicas run; the one holding the Lease `angos-operator` leads, and logs
+`leading`. Read its log:
+
 ```bash
-kubectl -n angos-system logs deployment/angos-operator
+kubectl -n angos-system get pods -l app.kubernetes.io/name=angos-operator
+kubectl -n angos-system logs "$(kubectl -n angos-system get lease angos-operator -o jsonpath='{.spec.holderIdentity}')"
 kubectl get crd | grep angos.dev
 ```
 
 The five CRDs are `registries`, `repositories`, `repositorybindings`,
 `identities` and `credentialproviders`. `kubectl get angos -A` lists every
 resource of all five.
+
+## Scrape the Metrics
+
+Every replica serves Prometheus metrics on its port `metrics`, 8080, at
+`/metrics`. With the Prometheus Operator, a PodMonitor selects them:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: angos-operator
+  namespace: angos-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: angos-operator
+  podMetricsEndpoints:
+    - port: metrics
+```
+
+A Prometheus that discovers pods by annotation instead needs these on the pod
+template:
+
+```bash
+kubectl -n angos-system patch deployment angos-operator --type merge -p \
+  '{"spec":{"template":{"metadata":{"annotations":{"prometheus.io/scrape":"true","prometheus.io/port":"8080"}}}}}'
+```
+
+The standby reports only `angos_operator_leader 0`. To alert when no replica
+leads, use `sum(angos_operator_leader) < 1`. The metrics are listed in
+[Operator](../reference/operator.md#metrics-and-probes).
 
 ## Upgrade
 
@@ -77,10 +113,10 @@ kubectl apply --server-side -f https://github.com/project-angos/angos-operator/r
 kubectl apply -f https://github.com/project-angos/angos-operator/releases/download/$VERSION/operator.yaml
 ```
 
-The operator restarts with the `Recreate` strategy. Registries keep serving
-while it does: the operator is not in their request path. Once it is back, it
-re-renders every document, which changes nothing unless the new version renders
-differently.
+The operator replaces its two replicas one at a time. While leadership moves,
+for up to 15 seconds, no replica reconciles, but registries keep serving: the
+operator is not in their request path. The new leader re-renders every
+document, which changes nothing unless the new version renders differently.
 
 A CredentialProvider without `installerImage` moves to the new operator image,
 which changes every node's install key, so each node runs one more install.

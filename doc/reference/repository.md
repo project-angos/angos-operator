@@ -85,6 +85,28 @@ Registry's `config`.
 The CEL language and its variables are angos': see the
 [CEL expressions reference](https://github.com/project-angos/angos/blob/main/doc/reference/cel-expressions.md).
 
+## Validation
+
+The CRD's schema carries these rules, so the API server rejects a Repository
+that breaks one at `kubectl apply`, with the field's path and the rule. A value
+outside a list is reported as `Unsupported value`, with the supported ones:
+
+| Field                                          | Rule                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `spec.name`                                    | Not empty, and neither starts nor ends with `/`.                                |
+| `spec.downstreams[].mode`                      | `event+reconcile`, `event-only` or `reconcile-only`.                            |
+| `spec.upstreams[].ca`, `spec.downstreams[].ca` | Names exactly one of `secret` and `configMap`.                                  |
+| `spec.accessPolicy.default`                    | `allow` or `deny`.                                                              |
+| `spec.accessPolicy`                            | With `serviceAccounts` or `bindingNamespaceSelector`, `default` is not `allow`. |
+| `spec.scan`, `spec.index`                      | Sets `default`, `rules` or both.                                                |
+| `spec.scan.default`                            | `scan` or `skip`.                                                               |
+| `spec.index.default`                           | `index` or `skip`.                                                              |
+
+The operator checks the rest when it renders the Repository, and reports a
+failure as `Invalid`: rules that do not parse as CEL, patterns that do not
+compile, and whatever depends on the Registry. See
+[Validation](rendered-configuration.md#validation).
+
 ## What the Operator Adds
 
 When the Registry has a `scanner` and this repository's `accessPolicy` does not
@@ -118,6 +140,9 @@ become rules, ahead of `rules`: see
 On `Invalid` or `Conflict`, a repository that was rendered before keeps that
 version live, and the message ends with
 `the previously rendered version stays in effect`.
+
+Each change of the condition's status or reason is also recorded as an
+[Event](operator.md#events) on the Repository.
 
 A Repository whose `registry` names no Registry of its namespace is not
 reconciled, and has no status.

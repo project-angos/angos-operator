@@ -37,16 +37,16 @@ CI fails when `deploy/crds.yaml` does not match the code.
 ## Run the End-to-End Test
 
 ```bash
-docker build -t localhost/angos:1.14.0 ../angos
 docker build -t localhost/angos-operator:e2e .
 test/e2e.sh
 ```
 
-To test against the published angos instead, as CI does:
+The Registry runs the operator's default angos image, which the node pulls, as
+in CI. To test a local build of angos instead, which the script loads into kind:
 
 ```bash
-docker pull ghcr.io/project-angos/angos:1.14.0
-docker tag ghcr.io/project-angos/angos:1.14.0 localhost/angos:1.14.0
+docker build -t localhost/angos:dev ../angos
+ANGOS_IMAGE=localhost/angos:dev test/e2e.sh
 ```
 
 The script creates the kind cluster `angos-operator-e2e` unless it exists, and
@@ -57,11 +57,17 @@ namespaces for inspection.
 | Variable           | Default                                    |
 | ------------------ | ------------------------------------------ |
 | `KIND_CLUSTER`     | `angos-operator-e2e`                       |
-| `ANGOS_IMAGE`      | `localhost/angos:1.14.0`                   |
+| `ANGOS_IMAGE`      | none: the operator's default angos image   |
 | `OPERATOR_IMAGE`   | `localhost/angos-operator:e2e`             |
 | `PROVIDER_VERSION` | `v1.0.0`                                   |
 | `KIND_NODE_IMAGE`  | `kindest/node:v1.35.0`                     |
 | `PORT`             | `18000`, the local end of the port-forward |
+
+`KIND_NODE_IMAGE` applies only when the script creates the cluster; to test
+another Kubernetes version, name a new cluster with `KIND_CLUSTER`. CI runs the
+test on Kubernetes 1.34, the oldest the operator supports, and on 1.35, each on
+the `kindest/node` image built for CI's kind version, pinned by digest. The
+test deploys no scanner, the only part that needs 1.35.
 
 ## Release
 
