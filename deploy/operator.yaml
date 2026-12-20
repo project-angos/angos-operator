@@ -104,6 +104,31 @@ rules:
     resources: [repositorybindings]
     verbs: [get, list, watch, create, patch, update, delete, deletecollection]
 ---
+# Leader election: the replica holding the Lease angos-operator leads.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angos-operator
+  namespace: angos-system
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angos-operator
+  namespace: angos-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angos-operator
+subjects:
+  - kind: ServiceAccount
+    name: angos-operator
+    namespace: angos-system
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -112,10 +137,10 @@ metadata:
   labels:
     app.kubernetes.io/name: angos-operator
 spec:
-  replicas: 1
-  # One instance at a time: there is no leader election.
+  # One leads; the other stands by, and takes over when its Lease expires.
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
   selector:
     matchLabels:
       app.kubernetes.io/name: angos-operator
@@ -141,6 +166,21 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: metrics
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

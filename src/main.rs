@@ -4,18 +4,23 @@ mod credentials;
 // the same attribute repeated.
 #[allow(clippy::duplicated_attributes)]
 mod crd;
+mod leader;
+mod metrics;
 mod registry;
 mod render;
 mod workloads;
 
 use std::sync::Arc;
 
+use kube::api::Api;
 use kube::{Client, CustomResourceExt};
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 
 /// `angos-operator crds` prints the CustomResourceDefinitions; `install` is
-/// the credential provider's install Job; with no argument it runs the
-/// controllers until SIGTERM.
+/// the credential provider's install Job; with no argument it serves metrics,
+/// and runs the controllers once it leads, until SIGTERM.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
@@ -43,6 +48,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::try_default().await?;
     // The install Jobs of CredentialProviders run in the operator's namespace.
     let namespace = std::env::var("POD_NAMESPACE").unwrap_or_else(|_| "angos-system".to_string());
+    let identity = std::env::var("POD_NAME").map_err(|_| "POD_NAME is not set")?;
+    tokio::spawn(metrics::serve(TcpListener::bind(("0.0.0.0", 8080)).await?));
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        () = leader::acquire(Api::namespaced(client.clone(), &namespace), identity) => {}
+        _ = terminate.recv() => return Ok(()),
+    }
     let context = Arc::new(registry::Context {
         client: client.clone(),
     });

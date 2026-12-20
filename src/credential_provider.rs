@@ -27,6 +27,7 @@ use serde_json::json;
 use tracing::warn;
 
 use crate::crd::{CredentialProvider, CredentialProviderStatus, Registry};
+use crate::metrics;
 use crate::registry::{self, Error};
 use crate::render::{self, DEFAULT_AUDIENCE, DEFAULT_PROVIDER};
 use crate::workloads::MANAGER;
@@ -228,7 +229,13 @@ pub async fn run(context: Arc<Context>) {
             },
         )
         .shutdown_on_signal()
-        .run(reconcile, error_policy, context)
+        .run(
+            |provider, context| {
+                metrics::measure("credential_provider", reconcile(provider, context))
+            },
+            error_policy,
+            context,
+        )
         .for_each(|result| async move {
             if let Err(error) = result {
                 warn!(%error, "credential provider reconcile failed");

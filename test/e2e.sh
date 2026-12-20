@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Runs the operator on kind against a real angos and checks what it promises:
-# generated identities sign in, a push pulls back, a conflicting or invalid
-# Repository is refused without holding up anyone else's change, a spec the
-# CRD's validation rules forbid is rejected at apply time, a rotated
-# password applies, every change reloads in place, the kubelet credential
-# provider lets a pod pull with its own token, a RepositoryBinding grants
-# pulls only from the namespaces its Repository selects, and deleting the
-# Registry removes its cluster-scoped binding.
+# one replica holds the leader Lease and serves metrics, generated identities
+# sign in, a push pulls back, a conflicting or invalid Repository is refused
+# without holding up anyone else's change, a spec the CRD's validation rules
+# forbid is rejected at apply time, a rotated password applies, every change
+# reloads in place, the kubelet credential provider lets a pod pull with its
+# own token, a RepositoryBinding grants pulls only from the namespaces its
+# Repository selects, and deleting the Registry removes its cluster-scoped
+# binding.
 #
 #   docker build -t localhost/angos-operator:e2e .
 #   test/e2e.sh
@@ -61,7 +62,7 @@ on_exit() {
   [[ -n ${forward:-} ]] && { kill "$forward"; wait "$forward"; } 2>/dev/null || true
   if ((status != 0)); then
     echo "--- operator log" >&2
-    k --namespace angos-system logs deploy/angos-operator --tail=40 >&2 || true
+    k --namespace angos-system logs "$(leader)" --tail=40 >&2 || true
     echo "--- resources" >&2
     kn get registries,repositories,identities,pods -o wide >&2 || true
     k get repositorybindings --all-namespaces >&2 || true
@@ -73,6 +74,10 @@ on_exit() {
 }
 trap on_exit EXIT
 
+leader() { k --namespace angos-system get lease angos-operator -o jsonpath='{.spec.holderIdentity}'; }
+leader_metrics() { k get --raw "/api/v1/namespaces/angos-system/pods/$(leader):8080/proxy/metrics" 2>/dev/null; }
+leads() { leader_metrics | grep -qx 'angos_operator_leader 1'; }
+counts_reconciles() { leader_metrics | grep -q '^angos_operator_reconciles_total{controller="registry",result="success"} '; }
 condition() { k get "$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'; }
 reason_is() { [[ $(condition "$1" --namespace "$namespace") == "$2" ]]; }
 status() { curl -s -o /dev/null -w '%{http_code}' -u "$1" "$registry/v2/"; }
@@ -107,6 +112,8 @@ sed "s|image: ghcr.io/project-angos/angos-operator:0.1.0|image: $operator\n     
 # The tag stays the same across rebuilds.
 k --namespace angos-system rollout restart deploy/angos-operator >/dev/null
 k --namespace angos-system rollout status deploy/angos-operator --timeout=120s >/dev/null
+# The old leader's Lease expires within 15 seconds.
+eventually 60 "an operator replica holds the leader Lease and reports it leads" leads
 
 echo "=== Deploy a Registry on rustfs"
 k delete namespace "$namespace" apps tenant outsider --ignore-not-found --wait >/dev/null
@@ -122,6 +129,7 @@ else
   cat "$here/registry.yaml"
 fi | kn apply -f - >/dev/null
 eventually 180 "the Registry reports Ready" reason_is registry/angos Available
+eventually 30 "the leader's metrics count Registry reconciles" counts_reconciles
 kn rollout status deploy/angos --timeout=60s >/dev/null
 pod=$(kn get pods -l app.kubernetes.io/component=server -o jsonpath='{.items[0].metadata.name}')
 kn port-forward "pod/$pod" "$port:8000" >"$work/port-forward.log" 2>&1 &

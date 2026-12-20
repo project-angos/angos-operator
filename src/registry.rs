@@ -36,6 +36,7 @@ use crate::crd::{
     ServiceAccountRef,
 };
 use crate::credentials;
+use crate::metrics;
 use crate::render::{self, Claim, Known};
 use crate::workloads::{self, CLAIMS_ANNOTATION, MANAGER};
 
@@ -120,7 +121,11 @@ pub async fn run(context: Arc<Context>) {
     )
     .reconcile_all_on(namespaces)
     .shutdown_on_signal()
-    .run(reconcile, error_policy, context)
+    .run(
+        |registry, context| metrics::measure("registry", reconcile(registry, context)),
+        error_policy,
+        context,
+    )
     .for_each(|result| async move {
         if let Err(error) = result {
             warn!(%error, "registry reconcile failed");
