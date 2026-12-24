@@ -15,7 +15,7 @@ Each release carries `crds.yaml` and `operator.yaml`. Apply the CRDs
 server-side, then the operator:
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.9.0
 kubectl apply --server-side -f https://github.com/project-angos/angos-operator/releases/download/$VERSION/crds.yaml
 kubectl apply -f https://github.com/project-angos/angos-operator/releases/download/$VERSION/operator.yaml
 kubectl -n angos-system rollout status deployment/angos-operator

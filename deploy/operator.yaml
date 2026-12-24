@@ -158,7 +158,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: operator
-          image: ghcr.io/project-angos/angos-operator:0.1.0
+          image: ghcr.io/project-angos/angos-operator:0.9.0
           env:
             - name: RUST_LOG
               value: info

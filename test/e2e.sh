@@ -107,7 +107,7 @@ k apply --server-side -f "$root/deploy/crds.yaml" >/dev/null
 k wait --for=condition=established --timeout=60s \
   crd/registries.angos.dev crd/repositories.angos.dev crd/repositorybindings.angos.dev \
   crd/identities.angos.dev crd/credentialproviders.angos.dev >/dev/null
-sed "s|image: ghcr.io/project-angos/angos-operator:0.1.0|image: $operator\n          imagePullPolicy: Never|" \
+sed "s|image: ghcr.io/project-angos/angos-operator:.*|image: $operator\n          imagePullPolicy: Never|" \
   "$root/deploy/operator.yaml" | k apply -f - >/dev/null
 # The tag stays the same across rebuilds.
 k --namespace angos-system rollout restart deploy/angos-operator >/dev/null

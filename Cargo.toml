@@ -1,6 +1,6 @@
 [package]
 name = "angos-operator"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 description = "Kubernetes operator for the angos container registry (angos 1.14.0 or later)"
 license = "Apache-2.0"
